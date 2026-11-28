@@ -119,8 +119,8 @@ test("session summaries count states and pick the worst", () => {
   const view: FleetView = {
     workspaces: [],
     sessions: [
-      { name: "studio", machine: null, local: false, connected: true, version: null, protocol: null, error: null, updated_at_ms: 0 },
-      { name: "mini", machine: null, local: false, connected: false, version: null, protocol: null, error: "down", updated_at_ms: 0 },
+      { name: "studio", source: "herdr" as const, machine: null, local: false, connected: true, version: null, protocol: null, error: null, updated_at_ms: 0 },
+      { name: "mini", source: "herdr" as const, machine: null, local: false, connected: false, version: null, protocol: null, error: "down", updated_at_ms: 0 },
     ],
     panes: [],
   };

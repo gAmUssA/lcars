@@ -18,6 +18,6 @@ Mapping: one Rex server = one Ops session (`source = "rex"`); a Rex session = a 
 - [x] Ops: Rex state machine (snapshot + events -> panes, workspaces) with fixture tests
 - [x] Ops: Rex client loop (events stream, resnapshot on layout change, reconnect)
 - [x] Ops: actions for Rex panes (focus + raise Rex, send keys, prompt, workspace focus; scroll refused)
-- [ ] Plugin: session `source` shown on the Session Key
+- [x] Plugin: session `source` shown on the Session Key
 - [ ] Docs: ADR 0004, AGENTS.md (agent sources, terminal), README, docs/rex-api.md, skill, CHANGELOG
 - [ ] Install on the Studio, verify Rex agents on the deck

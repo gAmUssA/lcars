@@ -60,13 +60,13 @@ test("project mode without a cwd falls back to the agent kind", () => {
 });
 
 test("session tag only shows for a multi-session fleet", () => {
-  const one: FleetView = { workspaces: [], sessions: [{ name: "studio", machine: null, local: false, connected: true, version: null, protocol: null, error: null, updated_at_ms: 0 }], panes: [] };
+  const one: FleetView = { workspaces: [], sessions: [{ name: "studio", source: "herdr" as const, machine: null, local: false, connected: true, version: null, protocol: null, error: null, updated_at_ms: 0 }], panes: [] };
   expect(sessionTag(pane({}), one)).toBeNull();
   const two: FleetView = {
     workspaces: [],
     sessions: [
       ...one.sessions,
-      { name: "mini", machine: null, local: false, connected: false, version: null, protocol: null, error: null, updated_at_ms: 0 },
+      { name: "mini", source: "herdr" as const, machine: null, local: false, connected: false, version: null, protocol: null, error: null, updated_at_ms: 0 },
     ],
     panes: [],
   };

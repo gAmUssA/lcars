@@ -10,7 +10,7 @@ function pane(id: string, agent: string | null, over: Partial<Pane> = {}): Pane 
   };
 }
 
-const online = { machine: null, local: false, connected: true, version: null, protocol: null, error: null, updated_at_ms: 0 };
+const online = { source: "herdr" as const, machine: null, local: false, connected: true, version: null, protocol: null, error: null, updated_at_ms: 0 };
 const view: FleetView = {
   workspaces: [],
   sessions: [{ name: "studio", ...online }, { name: "mini", ...online }],
@@ -164,7 +164,7 @@ test("focused pane follows the session Ops marks local, whatever the machine nam
   const store = createFleetStore({ localSession: "mac-studio" });
   const marked: FleetView = {
     workspaces: [],
-    sessions: [{ ...view.sessions[0], machine: null, local: true }, view.sessions[1]],
+    sessions: [{ ...view.sessions[0], source: "herdr" as const, machine: null, local: true }, view.sessions[1]],
     panes: [pane("mini/w7:p1", "claude", { focused: true, state: "blocked" }), pane("studio/w1:p1", "codex", { focused: true })],
   };
   store.setView(marked);

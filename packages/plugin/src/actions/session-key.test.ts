@@ -10,7 +10,7 @@ function pane(id: string, state: Pane["state"] = "idle"): Pane {
   return { id, session, workspace_id: "w1", tab_id: "w1:t1", pane_id, agent: "claude", name: null, state, title: null, cwd: null, model: null, summary: null, pending_prompt: null, focused: false, seq: 0, updated_at_ms: 0 };
 }
 const status = (name: string, machine: string | null, connected = true): SessionStatus => ({
-  name, machine, local: machine === null, connected, version: "0.9.0", protocol: 22, error: null, updated_at_ms: 0,
+  name, source: "herdr" as const, machine, local: machine === null, connected, version: "0.9.0", protocol: 22, error: null, updated_at_ms: 0,
 });
 const view: FleetView = {
   workspaces: [],
@@ -49,6 +49,9 @@ test("session key shows the machine, worst colour, blocked count, filter ring an
   expect(busy).toContain(">1/2<");
   const local = svg(renderSessionKey({ name: "studio", machine: null, worst: "idle", agents: 1, blocked: 0, connected: true, selected: false, page: null, live: true }));
   expect(local).toContain(">LOCAL<");
+  const rex = svg(renderSessionKey({ name: "rex", machine: null, source: "rex", worst: "working", agents: 6, blocked: 0, connected: true, selected: false, page: null, live: true }));
+  expect(rex).toContain(">REX<");
+  expect(rex).toContain(">6 agents<");
   expect(local).toContain(">1 agent<");
   expect(local).not.toContain(FILTER_COLOR);
   expect(local).not.toContain('fill-opacity="0.6"');

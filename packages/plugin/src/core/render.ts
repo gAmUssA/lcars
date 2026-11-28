@@ -182,6 +182,8 @@ export type SessionView = {
   name: string;
   /** Machine tag for a remote session, or null on the deck's own machine. */
   machine: string | null;
+  /** `rex` tags a local session REX instead of LOCAL. */
+  source?: "herdr" | "rex";
   /** Worst agent state in the session; null when it has no agents. */
   worst: AgentStatus | null;
   agents: number;
@@ -215,7 +217,7 @@ export function renderSessionKey(view: SessionView | null): string {
   return toDataUri(
     `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144">` +
       `<rect width="144" height="144" rx="16" fill="${color}"/>` +
-      corner(10, "start", view.machine ? view.machine.slice(0, 6).toUpperCase() : "LOCAL") +
+      corner(10, "start", view.machine ? view.machine.slice(0, 6).toUpperCase() : view.source === "rex" ? "REX" : "LOCAL") +
       corner(136, "end", view.page) +
       labelSvg +
       `<text x="72" y="122" font-family="sans-serif" font-size="16" fill="#fff" fill-opacity="0.85" text-anchor="middle">${escapeXml(status)}</text>` +

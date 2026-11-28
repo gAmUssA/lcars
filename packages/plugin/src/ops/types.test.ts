@@ -6,8 +6,8 @@ import { parseFleetView } from "./types";
 const LIVE = JSON.stringify({
   api: 2,
   sessions: [
-    { name: "studio", machine: null, local: true, connected: true, version: "0.9.4", protocol: 22, error: null, updated_at_ms: 1760801746966 },
-    { name: "mini", machine: "ds", local: false, connected: true, version: "0.9.0", protocol: 22, error: null, updated_at_ms: 1760801747009 },
+    { name: "studio", source: "herdr" as const, machine: null, local: true, connected: true, version: "0.9.4", protocol: 22, error: null, updated_at_ms: 1760801746966 },
+    { name: "mini", source: "herdr" as const, machine: "ds", local: false, connected: true, version: "0.9.0", protocol: 22, error: null, updated_at_ms: 1760801747009 },
   ],
   panes: [
     {
@@ -61,6 +61,11 @@ test("rejects shapes that are not a FleetView", () => {
   expect(() => parseFleetView(JSON.stringify({ api: 2, sessions: [{}], panes: [] }))).toThrow(/sessions\[0\]/);
   expect(() => parseFleetView(JSON.stringify({ api: 2, sessions: [], panes: [{ id: "x" }] }))).toThrow(/panes\[0\]/);
   expect(() => parseFleetView("not json")).toThrow();
+});
+
+test("a session's source is herdr unless Ops says rex", () => {
+  const view = parseFleetView(JSON.stringify({ api: 2, sessions: [{ name: "rex", source: "rex", connected: true }, { name: "studio", connected: true }, { name: "odd", source: "tmux" }], panes: [] }));
+  expect(view.sessions.map((s) => s.source)).toEqual(["rex", "herdr", "herdr"]);
 });
 
 test("rejects a view from an Ops that speaks another api", () => {
