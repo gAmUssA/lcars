@@ -15,12 +15,21 @@ use crate::herdr::client::request_once;
 use crate::herdr::transport::Transport;
 use crate::model::{Pane, Workspace};
 use crate::rex::cli::{raise_app, RexCli};
+use crate::rex::client::SeenSender;
 
 /// How actions reach one session.
 #[derive(Debug, Clone)]
 pub enum Backend {
     Herdr(Transport),
-    Rex(RexCli),
+    Rex(RexBackend),
+}
+
+/// The Rex CLI, and the line to the Rex client that marks a focused pane's
+/// done as seen (Rex itself keeps the record until the agent reports again).
+#[derive(Debug, Clone)]
+pub struct RexBackend {
+    pub cli: RexCli,
+    pub seen: SeenSender,
 }
 
 impl From<Transport> for Backend {
@@ -48,8 +57,14 @@ impl ActionRelay {
     pub async fn focus(&self, pane: &Pane) -> Result<bool> {
         let transport = match self.backend(&pane.session)? {
             Backend::Rex(rex) => {
-                rex.focus(&pane.workspace_id, Some(&pane.tab_id), Some(&pane.pane_id))
+                rex.cli
+                    .focus(&pane.workspace_id, Some(&pane.tab_id), Some(&pane.pane_id))
                     .await?;
+                // A closed line means the client is reconnecting; it reads
+                // the pane fresh, and the next focus marks it.
+                let _ = rex
+                    .seen
+                    .send((pane.workspace_id.clone(), pane.pane_id.clone()));
                 raise_app().await?;
                 return Ok(true);
             }
@@ -137,7 +152,12 @@ impl ActionRelay {
             bail!("refusing to send an empty prompt to {}", pane.id);
         }
         let transport = match self.backend(&pane.session)? {
-            Backend::Rex(rex) => return rex.prompt(&pane.workspace_id, &pane.pane_id, text).await,
+            Backend::Rex(rex) => {
+                return rex
+                    .cli
+                    .prompt(&pane.workspace_id, &pane.pane_id, text)
+                    .await
+            }
             Backend::Herdr(transport) => transport,
         };
         let id = format!("ops:{}:prompt:{}", pane.session, pane.pane_id);
@@ -166,7 +186,10 @@ impl ActionRelay {
         }
         let transport = match self.backend(&pane.session)? {
             Backend::Rex(rex) => {
-                return rex.send_keys(&pane.workspace_id, &pane.pane_id, keys).await
+                return rex
+                    .cli
+                    .send_keys(&pane.workspace_id, &pane.pane_id, keys)
+                    .await
             }
             Backend::Herdr(transport) => transport,
         };
@@ -195,7 +218,7 @@ impl ActionRelay {
     pub async fn focus_workspace(&self, workspace: &Workspace) -> Result<()> {
         let transport = match self.backend(&workspace.session)? {
             Backend::Rex(rex) => {
-                rex.focus(&workspace.workspace_id, None, None).await?;
+                rex.cli.focus(&workspace.workspace_id, None, None).await?;
                 return raise_app().await;
             }
             Backend::Herdr(transport) => transport,
@@ -254,7 +277,10 @@ mod tests {
         let mut sessions = HashMap::new();
         sessions.insert(
             "rex".to_string(),
-            Backend::Rex(RexCli::new(PathBuf::from("/nonexistent/rex"))),
+            Backend::Rex(RexBackend {
+                cli: RexCli::new(PathBuf::from("/nonexistent/rex")),
+                seen: tokio::sync::mpsc::unbounded_channel().0,
+            }),
         );
         let relay = ActionRelay::new(sessions);
         let err = relay.scroll(&rex_pane(), 3).await.unwrap_err();

@@ -3,7 +3,7 @@
 //! it changes. Reconnects with backoff when Rex goes away; never starts it.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -22,17 +22,42 @@ const BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 pub type SessionEventSender = mpsc::Sender<(String, SessionEvent)>;
 
+/// `(Rex session, block)` the deck focused; the client marks its done seen.
+pub type SeenSender = mpsc::UnboundedSender<(String, String)>;
+pub type SeenReceiver = mpsc::UnboundedReceiver<(String, String)>;
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 pub struct RexClient {
     name: String,
     cli: RexCli,
+    seen: SeenReceiver,
+    /// Unix ms; the wall clock outside tests.
+    clock: fn() -> u64,
 }
 
 impl RexClient {
-    pub fn new(name: String, cli: RexCli) -> Self {
-        RexClient { name, cli }
+    pub fn new(name: String, cli: RexCli, seen: SeenReceiver) -> Self {
+        RexClient {
+            name,
+            cli,
+            seen,
+            clock: now_ms,
+        }
     }
 
-    pub async fn run(self, tx: SessionEventSender) {
+    /// Replace the clock, for tests that replay recorded timestamps.
+    pub fn with_clock(mut self, clock: fn() -> u64) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    pub async fn run(mut self, tx: SessionEventSender) {
         let mut backoff = BACKOFF_START;
         loop {
             match self.connection(&tx, &mut backoff).await {
@@ -62,7 +87,7 @@ impl RexClient {
     }
 
     async fn publish(&self, tx: &SessionEventSender, state: &State) -> bool {
-        let (panes, workspaces) = state.fleet();
+        let (panes, workspaces) = state.fleet((self.clock)());
         self.send(tx, SessionEvent::Replace { panes, workspaces })
             .await
     }
@@ -93,7 +118,7 @@ impl RexClient {
         }
     }
 
-    async fn connection(&self, tx: &SessionEventSender, backoff: &mut Duration) -> Result<()> {
+    async fn connection(&mut self, tx: &SessionEventSender, backoff: &mut Duration) -> Result<()> {
         let version = self.cli.version().await?;
         // Start the stream before the snapshot so no change falls between them.
         let mut child = self.cli.events()?;
@@ -125,16 +150,18 @@ impl RexClient {
         let mut dirty: BTreeSet<String> = BTreeSet::new();
         let mut changed = false;
         loop {
-            let next = if dirty.is_empty() && !changed {
-                lines.next_line().await.map(Some)
-            } else {
-                match tokio::time::timeout(QUIET, lines.next_line()).await {
-                    Ok(line) => line.map(Some),
-                    Err(_) => Ok(None), // quiet: settle the burst
-                }
-            };
-            match next.context("reading the Rex event stream")? {
-                Some(Some(line)) => {
+            let settle =
+                (!dirty.is_empty() || changed).then(|| tokio::time::Instant::now() + QUIET);
+            // Wake when the oldest unseen done turns stale, even with no events.
+            let now = (self.clock)();
+            let expiry = state.next_expiry(now).map(|at| {
+                tokio::time::Instant::now() + Duration::from_millis(at.saturating_sub(now) + 1)
+            });
+            tokio::select! {
+                line = lines.next_line() => {
+                    let Some(line) = line.context("reading the Rex event stream")? else {
+                        bail!("the Rex event stream closed — is Rex still running?");
+                    };
                     if let Some(event) = parse_event(&line) {
                         match state.apply(event) {
                             Effect::Nothing => {}
@@ -145,8 +172,11 @@ impl RexClient {
                         }
                     }
                 }
-                Some(None) => bail!("the Rex event stream closed — is Rex still running?"),
-                None => {
+                Some((session, block)) = self.seen.recv() => {
+                    changed |= state.mark_seen(&session, &block);
+                }
+                _ = sleep_until_opt(expiry), if expiry.is_some() => changed = true,
+                _ = sleep_until_opt(settle), if settle.is_some() => {
                     for session in std::mem::take(&mut dirty) {
                         changed |= self.resnapshot(&mut state, &session).await?;
                     }
@@ -157,6 +187,13 @@ impl RexClient {
                 }
             }
         }
+    }
+}
+
+async fn sleep_until_opt(at: Option<tokio::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -189,13 +226,18 @@ mod tests {
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\nd='{dir}'\ncase \"$2\" in\n  api) printf '%s' '{{\"rex_version\":\"0.1.0-test\"}}' ;;\n  ls) cat \"$d/ls.json\" ;;\n  do) cat \"$d/snapshot.json\" ;;\n  events) cat \"$d/events.jsonl\"; sleep 1 ;;\n  capture) printf 'Proceed?\\n' ;;\n  *) exit 2 ;;\nesac\n",
+                "#!/bin/sh\nd='{dir}'\ncase \"$2\" in\n  api) printf '%s' '{{\"rex_version\":\"0.1.0-test\"}}' ;;\n  ls) cat \"$d/ls.json\" ;;\n  do) cat \"$d/snapshot.json\" ;;\n  events) cat \"$d/events.jsonl\"; sleep 2 ;;\n  capture) printf 'Proceed?\\n' ;;\n  *) exit 2 ;;\nesac\n",
                 dir = dir.display()
             ),
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         script
+    }
+
+    /// Just after the recorded `done` below (2026-11-28 15:30 EST).
+    fn recorded_now() -> u64 {
+        crate::rex::state::parse_rfc3339_ms("2026-11-28T15:31:00-05:00").unwrap()
     }
 
     fn agent_state(event: &SessionEvent) -> Option<AgentState> {
@@ -227,7 +269,8 @@ mod tests {
         );
         let cli = RexCli::new(fake_rex("stream", &format!("{done}\n")));
         let (tx, mut rx) = mpsc::channel(16);
-        let client = RexClient::new("rex".into(), cli);
+        let (_seen_tx, seen_rx) = mpsc::unbounded_channel();
+        let mut client = RexClient::new("rex".into(), cli, seen_rx).with_clock(recorded_now);
         let task = tokio::spawn(async move {
             let mut backoff = BACKOFF_START;
             client.connection(&tx, &mut backoff).await
@@ -251,12 +294,53 @@ mod tests {
     async fn no_rex_server_is_a_disconnect_with_the_fix() {
         let cli = RexCli::new(PathBuf::from("/usr/bin/false"));
         let (tx, mut rx) = mpsc::channel(4);
-        let handle = tokio::spawn(RexClient::new("rex".into(), cli).run(tx));
+        let (_seen_tx, seen_rx) = mpsc::unbounded_channel();
+        let handle = tokio::spawn(RexClient::new("rex".into(), cli, seen_rx).run(tx));
         let (_, first) = rx.recv().await.unwrap();
         handle.abort();
         match first {
             SessionEvent::Disconnected { error } => assert!(error.contains("open Rex"), "{error}"),
             other => panic!("expected a disconnect, got {other:?}"),
         }
+    }
+    #[tokio::test]
+    async fn a_deck_focus_reaches_the_client_and_clears_the_done() {
+        let snapshot: serde_json::Value = serde_json::from_str(SNAPSHOT).unwrap();
+        let session = snapshot["view"]["session_id"].as_str().unwrap().to_string();
+        let block = snapshot["blocks"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, v)| {
+                v["program_status"]["records"]
+                    .as_array()
+                    .is_some_and(|r| !r.is_empty())
+            })
+            .map(|(k, _)| k.clone())
+            .unwrap();
+        let done = format!(
+            r#"{{"type":"session_event","payload":{{"session_id":"{session}","event":{{"type":"block_event","payload":{{"block_id":"{block}","creator_name":"com.superlogical.terminal","name":"program_status_changed","payload":{{"id":"","record":{{"state":"done","app":"claude-code","effective_app":"claude-code","msg":"Painted","updated_at":"2026-11-28T15:30:00-05:00"}},"reason":"report"}}}}}}}}}}"#
+        );
+        let cli = RexCli::new(fake_rex("seen", &format!("{done}\n")));
+        let (tx, mut rx) = mpsc::channel(16);
+        let (seen_tx, seen_rx) = mpsc::unbounded_channel();
+        let mut client = RexClient::new("rex".into(), cli, seen_rx).with_clock(recorded_now);
+        let task = tokio::spawn(async move {
+            let mut backoff = BACKOFF_START;
+            client.connection(&tx, &mut backoff).await
+        });
+        let mut states = Vec::new();
+        while let Some((_, event)) = rx.recv().await {
+            let state = agent_state(&event);
+            if state == Some(AgentState::Done) {
+                seen_tx.send((session.clone(), block.clone())).unwrap();
+            }
+            states.extend(state);
+        }
+        let _ = task.await;
+        assert_eq!(
+            states,
+            [AgentState::Blocked, AgentState::Done, AgentState::Idle]
+        );
     }
 }

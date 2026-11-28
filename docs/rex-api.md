@@ -12,8 +12,9 @@ Observed against Rex server 0.0.1793981048 (CLI 0.1.0-preview.25, app 0.1.0-prev
 
 - A program reports `ESC ] 7501 ; key=value:key=value ESC \`. Keys: `state` (`idle`, `working`, `done`, `blocked`, `error`, or `clear`), `kind` (`permission`, `question`, `auth`, with `blocked`), `app` (`claude-code`, `codex`, …), `msg` and `title` (base64), `id` (child records; absent for the root record).
 - Each report replaces its record. The terminal keeps a record per id; `rex.block.call('com.superlogical.terminal', 'program_status', {block_id = …})` returns them as `{"records": [...]}`, and an empty set as `{}`.
-- `done` means finished and not yet seen; Rex clears it when the user returns to the terminal. `working` and `blocked` drop when the process exits or a new shell prompt starts. Claude Code (with Rex's hook from `rex skill setup`) reports `app=claude-code` with a one-line `msg`; Codex reports `app=codex`.
-- Ops uses the root record only: agent from `effective_app` (`claude-code` becomes `claude`), state as-is except `error`, which shows as `done`. A blocked record's `msg` is the question; when there is none, Ops reads the screen once with `rex capture` and takes the question the way it does for Herdr.
+- `done` means finished and not yet seen, but Rex keeps the record until the agent reports again (usually its next prompt): the spec lets a terminal stop *showing* it, not remove it. On 2026-11-28 one block still reported a done from ten days earlier. `working` and `blocked` drop when the process exits or a new shell prompt starts. Claude Code (with Rex's hook from `rex skill setup`) reports `app=claude-code` with a one-line `msg`; Codex reports `app=codex`.
+- Ops uses the root record only: agent from `effective_app` (`claude-code` becomes `claude`), state as-is except `error`, which shows as `done`.
+- Ops keeps its own seen marker per block, keyed by the done report's `updated_at`. A done shows as idle once the deck focuses the pane, once focus moves onto the block inside Rex (a change of the active window or its focused block after the report), or 12 hours after the report. A later done report shows again. Rex's own record is untouched. A blocked record's `msg` is the question; when there is none, Ops reads the screen once with `rex capture` and takes the question the way it does for Herdr.
 
 ## Events
 
