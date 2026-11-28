@@ -17,7 +17,7 @@ Process steps in order. Do not skip ahead.
 ## Step 2 — Pick the change
 
 - Key behaviour, colours, labels: edit `packages/plugin/src/core/render.ts` or the action in `packages/plugin/src/actions/`, run `npm test`, rebuild, restart.
-- Session list or transport: edit the `[[sessions]]` in `~/.config/ops/ops.toml` (one per Herdr session; `herdr session list` on a machine prints each socket), then `make restart` (launchd) or restart the `ops` process. Sessions on another machine set `machine` to its SSH alias and need an SSH ControlMaster the user opens: `ssh -fNM -o ControlPath=~/.ssh/cm-<alias> -o ControlPersist=8h <alias>`.
+- Session list or transport: edit the `[[sessions]]` in `~/.config/ops/ops.toml` (one per Herdr session; `herdr session list` on a machine prints each socket; one `source = "rex"` entry for this machine's Rex server, see `docs/rex-api.md`), then `make restart` (launchd) or restart the `ops` process. Sessions on another machine set `machine` to its SSH alias and need an SSH ControlMaster the user opens: `ssh -fNM -o ControlPath=~/.ssh/cm-<alias> -o ControlPersist=8h <alias>`.
 - Deck layout (which key is where): proceed to Step 3. Finish here otherwise.
 
 ## Step 3 — Re-author a deck page
