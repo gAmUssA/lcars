@@ -1,15 +1,17 @@
 # LCARS
 
-Stream Deck console for coding agents, backed by [Herdr](https://herdr.dev). The full design, decisions and build plan live in [docs/HANDOFF.md](docs/HANDOFF.md). Agent rules for this repo are in [AGENTS.md](AGENTS.md) (`CLAUDE.md` imports it). Changes per release: [CHANGELOG.md](CHANGELOG.md).
+Stream Deck console for coding agents, backed by [Herdr](https://herdr.dev) and [Rex](https://www.superlogical.com/rex). The full design, decisions and build plan live in [docs/HANDOFF.md](docs/HANDOFF.md). Agent rules for this repo are in [AGENTS.md](AGENTS.md) (`CLAUDE.md` imports it). Changes per release: [CHANGELOG.md](CHANGELOG.md).
 
 | Package | What | Stack |
 | --- | --- | --- |
-| `packages/ops` | Ops, the daemon. One connection per Herdr session, merged into one fleet of sessions, workspaces and panes, serves the plugin | Rust (cargo workspace) |
+| `packages/ops` | Ops, the daemon. One connection per Herdr session, plus this machine's Rex server, merged into one fleet of sessions, workspaces and panes, serves the plugin | Rust (cargo workspace) |
 | `packages/plugin` | LCARS, the Stream Deck plugin. Paints keys, dials and the touch strip; forwards presses to Ops | TypeScript, `@elgato/streamdeck` |
 
-Recon notes on the Herdr socket API, with recorded frames as test fixtures: [docs/herdr-api.md](docs/herdr-api.md).
+Recon notes, with recorded frames as test fixtures: [docs/herdr-api.md](docs/herdr-api.md) for the Herdr socket, [docs/rex-api.md](docs/rex-api.md) for Rex.
 
 Names follow Herdr. A **machine** is a computer Ops reaches directly or over SSH. A **session** is one Herdr server on a machine (`herdr` starts `default`, `herdr --session NAME` a named one; `herdr session list` shows them). A session holds **workspaces**, a workspace holds **panes**, and a pane may run an **agent**. Ops connects to each session listed in `ops.toml`; the deck shows them as Session Keys, Workspace Keys and agent (Inbox) keys. Design: [docs/adr/0003-herdr-naming-and-session-filters.md](docs/adr/0003-herdr-naming-and-session-filters.md).
+
+Agents running in Rex count too. One `source = "rex"` entry is this machine's Rex server as one session: each Rex session is a workspace, each terminal a pane, and the agent's state is what it reports with OSC 7501 program status. See [Agents in Rex](#agents-in-rex) and [docs/adr/0004-rex-as-an-agent-source.md](docs/adr/0004-rex-as-an-agent-source.md).
 
 ## Screenshots
 
@@ -41,7 +43,7 @@ Stream Deck +: eight paged Inbox Keys, the fleet bar on the touch strip (one blo
 ## Requirements
 
 - macOS, Stream Deck app 7.1+ (developed on 7.6), a Stream Deck +, XL or 15-key MK.2
-- [Herdr](https://herdr.dev) 0.9.x on every machine (protocol 22)
+- [Herdr](https://herdr.dev) 0.9.x on every machine (protocol 22), or [Rex](https://www.superlogical.com/rex) on this Mac, or both
 - Building from source: Rust stable (`cargo`), Node 20.5+, `npm i -g @elgato/cli` for packing or linking the plugin
 - Remote machines: SSH alias in `~/.ssh/config`, reachable over Tailscale
 
@@ -67,7 +69,7 @@ From a fresh clone on the Mac the decks are plugged into:
 ```sh
 make build            # cargo build --release + npm ci + plugin bundle
 make install          # ~/.local/bin/ops, ~/.config/ops/ops.toml (if absent), launchd plist (not loaded)
-$EDITOR ~/.config/ops/ops.toml   # one [[sessions]] block per Herdr session
+$EDITOR ~/.config/ops/ops.toml   # one [[sessions]] block per Herdr session, one source = "rex" block for Rex
 ssh -fNM -o ControlPath=~/.ssh/cm-<alias> -o ControlPersist=8h <alias>   # once per remote machine, after login
 make start            # loads io.gamov.lcars.ops: runs now and at every login
 make pack             # packages/plugin/dist/io.gamov.lcars.streamDeckPlugin, double-click to install
@@ -141,9 +143,25 @@ npm run restart           # after each build
 
 Plugin logs land in `packages/plugin/io.gamov.lcars.sdPlugin/logs/`. The property inspector's **Ops address** is global and defaults to `http://127.0.0.1:7677`.
 
+### Agents in Rex
+
+Add this machine's Rex server to `ops.toml`:
+
+```toml
+[[sessions]]
+name = "rex"
+source = "rex"
+```
+
+- Every Rex session shows as a workspace and every terminal in it as a pane. Rex sessions opened later appear on their own.
+- An agent's state is what it reports with OSC 7501 program status: Claude Code and Codex do once Rex's hooks are installed (`rex skill setup`). A terminal that reports nothing is a shell and gets no key.
+- A blocked agent's key shows the question it sent, or the one Ops reads from its screen. Conn and Escape work through `rex send-key`; prompts through `rex send`.
+- A tap selects the Rex session and tab in the Rex app, focuses the pane and brings Rex to the front. Scrolling a Rex pane from the Pane Dial is not supported.
+- Ops uses the `rex` command from PATH or inside `/Applications/Rex.app`; set `rex = "/path/to/rex"` to override. It never starts a Rex server: while Rex is closed the session shows offline. The Session Key tags it `REX`.
+
 ### Desktop banners
 
-Set `[banners] enabled = true` in `ops.toml` (needs `brew install vjeantet/tap/alerter`) and Ops raises a macOS banner whenever an agent in any configured session blocks or finishes a turn you were not watching (Herdr `done`; a turn that ends in the focused pane stays quiet). The banner names the agent, project and session, and shows the blocked question when Ops read one. A click focuses the pane and reveals the iTerm session showing it. While banners are on, the [herdr-notify](https://github.com/gAmUssA/herdr-notify) plugin sees `X-Ops-Banners: on` on `/healthz` and stays silent. Only sessions listed in `ops.toml` are watched: give each named Herdr session its own `[[sessions]]` entry. Design: [docs/adr/0002-desktop-banners.md](docs/adr/0002-desktop-banners.md).
+Set `[banners] enabled = true` in `ops.toml` (needs `brew install vjeantet/tap/alerter`) and Ops raises a macOS banner whenever an agent in any configured session blocks or finishes a turn you were not watching (Herdr `done`; a turn that ends in the focused pane stays quiet). The banner names the agent, project and session, and shows the blocked question when Ops read one. A click focuses the pane and reveals the iTerm session showing it, or brings Rex to the front for a Rex pane. While banners are on, the [herdr-notify](https://github.com/gAmUssA/herdr-notify) plugin sees `X-Ops-Banners: on` on `/healthz` and stays silent. Only sessions listed in `ops.toml` are watched: give each named Herdr session its own `[[sessions]]` entry. Design: [docs/adr/0002-desktop-banners.md](docs/adr/0002-desktop-banners.md).
 
 ### Inbox Key
 
@@ -157,7 +175,7 @@ One Herdr agent pane per key, slot 1 = most urgent (blocked first, then most rec
 
 ### Session Key
 
-One Herdr session per key, in the order Ops lists them (by name). Colour is the worst agent state in the session, the subtitle counts its agents (or the blocked ones, or `offline`), the top-left corner names the machine (`LOCAL` on this one). Tap filters the agent keys and the Workspace Keys to that session, with an orange ring on the key; tap it again to show every session. Long press turns the agent wall to its next page on this deck; the top-right corner shows the page (`1/2`) whenever the wall has more agents than keys.
+One Herdr session per key, in the order Ops lists them (by name). Colour is the worst agent state in the session, the subtitle counts its agents (or the blocked ones, or `offline`), the top-left corner names the machine (`LOCAL` on this one, `REX` for the Rex server). Tap filters the agent keys and the Workspace Keys to that session, with an orange ring on the key; tap it again to show every session. Long press turns the agent wall to its next page on this deck; the top-right corner shows the page (`1/2`) whenever the wall has more agents than keys.
 
 A filter never hides a question: a blocked agent in another session stays on the wall, first, with its session tag. The Plus fleet bar and the Session Dial set the same filter.
 
