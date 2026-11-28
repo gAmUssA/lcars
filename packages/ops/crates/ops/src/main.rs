@@ -5,16 +5,18 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
-use ops::actions::ActionRelay;
+use ops::actions::{ActionRelay, Backend};
 use ops::banners::{Baseline, Notifier};
 use ops::config::{self, Config};
 use ops::herdr::client::SessionClient;
 use ops::model::{Fleet, SessionEvent};
 use ops::reveal::Revealer;
+use ops::rex::cli::RexCli;
+use ops::rex::client::RexClient;
 use ops::server::{self, FleetView, ServeOptions};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, watch};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "\
@@ -111,7 +113,7 @@ async fn run(config_path: PathBuf) -> Result<()> {
         config
             .sessions
             .iter()
-            .map(|s| (s.name.as_str(), s.machine.as_deref())),
+            .map(|s| (s.name.as_str(), s.machine.as_deref(), s.source)),
         now_ms(),
     );
     let (view_tx, view_rx) = watch::channel(Arc::new(FleetView::from_fleet(&fleet)));
@@ -121,6 +123,13 @@ async fn run(config_path: PathBuf) -> Result<()> {
     let mut transports = std::collections::HashMap::new();
     let mut local_sockets = std::collections::HashMap::new();
     for session in &config.sessions {
+        if session.source == config::Source::Rex {
+            let cli = RexCli::new(session.rex_binary());
+            info!(session = %session.name, via = %cli.describe(), "starting rex client");
+            transports.insert(session.name.clone(), Backend::Rex(cli.clone()));
+            tokio::spawn(RexClient::new(session.name.clone(), cli).run(event_tx.clone()));
+            continue;
+        }
         if let (true, Some(socket)) = (session.is_local(), &session.socket) {
             local_sockets.insert(session.name.clone(), config::expand_tilde(socket));
         }
@@ -128,7 +137,7 @@ async fn run(config_path: PathBuf) -> Result<()> {
             .transport(&state_dir)
             .with_context(|| format!("session `{}`", session.name))?;
         info!(session = %session.name, via = %transport.describe(), "starting herdr client");
-        transports.insert(session.name.clone(), transport.clone());
+        transports.insert(session.name.clone(), Backend::Herdr(transport.clone()));
         tokio::spawn(SessionClient::new(session.name.clone(), transport).run(event_tx.clone()));
     }
     drop(event_tx);
@@ -185,7 +194,7 @@ async fn run(config_path: PathBuf) -> Result<()> {
 fn log_event(session: &str, event: &SessionEvent) {
     match event {
         SessionEvent::Connected { version, protocol } => {
-            info!(session, version, protocol, "session connected")
+            info!(session, version, protocol = ?protocol, "session connected")
         }
         SessionEvent::Disconnected { error } => warn!(session, error, "session disconnected"),
         SessionEvent::Snapshot { panes, agents } => {
@@ -225,6 +234,13 @@ fn log_event(session: &str, event: &SessionEvent) {
             info!(session, pane = %pane_id, prompt = prompt.as_deref().unwrap_or("-"), "prompt read")
         }
         SessionEvent::WorkspacesChanged => info!(session, "workspaces changed"),
+        SessionEvent::Replace { panes, workspaces } => debug!(
+            session,
+            panes = panes.len(),
+            agents = panes.iter().filter(|p| p.agent.is_some()).count(),
+            workspaces = workspaces.len(),
+            "panes replaced"
+        ),
     }
 }
 

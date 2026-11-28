@@ -1,0 +1,169 @@
+{
+ "blocks": {
+  "block:01a223d5-feb0-7abe-89fe-b069c2404e69": {
+   "process": {
+    "ancestors": [
+     {
+      "name": "login",
+      "path": "/usr/bin/login",
+      "pid": 57488,
+      "user": "root",
+      "user_id": 0
+     }
+    ],
+    "child": {
+     "name": "login",
+     "path": "/usr/bin/login",
+     "pid": 57488,
+     "user": "root",
+     "user_id": 0
+    },
+    "foreground": {
+     "argv0": "-zsh",
+     "cwd": "/Users/me/projects/demo",
+     "invoked_path": "/bin/zsh",
+     "name": "zsh",
+     "path": "/bin/zsh",
+     "pid": 57499,
+     "user": "me",
+     "user_id": 501
+    },
+    "home": "/Users/me"
+   },
+   "program_status": {
+    "records": {}
+   },
+   "title": {
+    "title": ""
+   }
+  },
+  "block:01a223d5-ff0d-74da-bf7c-b3bfc973c438": {
+   "process": {
+    "child": {
+     "argv0": "sh",
+     "cwd": "/Users/me/projects/demo",
+     "invoked_path": "/bin/bash",
+     "name": "bash",
+     "path": "/bin/bash",
+     "pid": 57505,
+     "user": "me",
+     "user_id": 501
+    },
+    "foreground": {
+     "argv0": "sh",
+     "cwd": "/Users/me/projects/demo",
+     "invoked_path": "/bin/bash",
+     "name": "bash",
+     "path": "/bin/bash",
+     "pid": 57505,
+     "user": "me",
+     "user_id": 501
+    },
+    "home": "/Users/me"
+   },
+   "program_status": {
+    "records": [
+     {
+      "app": "claude-code",
+      "effective_app": "claude-code",
+      "kind": "question",
+      "msg": "Which colour do you prefer?",
+      "owner": {
+       "name": "bash",
+       "pid": 57505
+      },
+      "state": "blocked",
+      "updated_at": "2026-11-28T15:25:56.791836-05:00"
+     }
+    ]
+   },
+   "title": {
+    "owner": {
+     "name": "bash",
+     "pid": 57505
+    },
+    "title": "Probe the deck"
+   }
+  }
+ },
+ "view": {
+  "active_window_id": "window:01a223d5-ff1f-73a9-8939-cef1355f4594",
+  "label": "lcars-probe",
+  "revision": 5,
+  "session_id": "session:01a223d5-feb0-7a19-a075-48623d046e67",
+  "windows": [
+   {
+    "focused_block_id": "block:01a223d5-feb0-7abe-89fe-b069c2404e69",
+    "label": "Window 9f87b52a",
+    "layers": [
+     {
+      "blocks": [
+       {
+        "block_id": "block:01a223d5-feb0-7abe-89fe-b069c2404e69",
+        "creator_name": "com.superlogical.terminal",
+        "flavor": "com.superlogical.terminal.shell",
+        "host_id": "72ba1a09-927c-4a73-b6de-bcad7913a5a8",
+        "label": "shell",
+        "owner": "client:01a223d5-feae-76fd-bb8f-a33a10a99233"
+       }
+      ],
+      "bounds": [
+       0,
+       0,
+       1,
+       1
+      ],
+      "kind": "tiled",
+      "layer_id": "layer:01a223d5-fec2-77eb-9015-ed0c5c2b2b17",
+      "layout": {
+       "block_id": "block:01a223d5-feb0-7abe-89fe-b069c2404e69",
+       "rect": [
+        0,
+        0,
+        1,
+        1
+       ]
+      }
+     }
+    ],
+    "window_id": "window:01a223d5-fec2-77c0-8a86-097e9f87b52a"
+   },
+   {
+    "focused_block_id": "block:01a223d5-ff0d-74da-bf7c-b3bfc973c438",
+    "label": "Window 355f4594",
+    "layers": [
+     {
+      "blocks": [
+       {
+        "block_id": "block:01a223d5-ff0d-74da-bf7c-b3bfc973c438",
+        "creator_name": "com.superlogical.terminal",
+        "flavor": "com.superlogical.terminal.shell",
+        "host_id": "72ba1a09-927c-4a73-b6de-bcad7913a5a8",
+        "label": "agent",
+        "owner": "client:01a2234e-a567-7e4c-9946-64a033bd257e"
+       }
+      ],
+      "bounds": [
+       0,
+       0,
+       1,
+       1
+      ],
+      "kind": "tiled",
+      "layer_id": "layer:01a223d5-ff1f-73b1-b2ef-f666dfc622b6",
+      "layout": {
+       "block_id": "block:01a223d5-ff0d-74da-bf7c-b3bfc973c438",
+       "rect": [
+        0,
+        0,
+        1,
+        1
+       ]
+      }
+     }
+    ],
+    "window_id": "window:01a223d5-ff1f-73a9-8939-cef1355f4594"
+   }
+  ]
+ }
+}

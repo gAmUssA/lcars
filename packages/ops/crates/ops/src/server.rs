@@ -283,7 +283,11 @@ async fn actions(
     let mut revealed = None;
     let result: anyhow::Result<Option<u64>> = match request.action.as_str() {
         "focus" => match state.relay.focus(&pane).await {
-            Ok(()) => {
+            Ok(true) => {
+                revealed = Some(true);
+                Ok(None)
+            }
+            Ok(false) => {
                 revealed = Some(match state.revealer.reveal(&pane.session).await {
                     Ok(done) => done,
                     Err(err) => {
@@ -457,7 +461,7 @@ pub fn publish(view_tx: &watch::Sender<Arc<FleetView>>, updates: &Updates, view:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::SessionEvent;
+    use crate::model::{SessionEvent, Source};
     use futures_util::StreamExt;
     use herdr_compat::api::schema::{AgentStatus, PaneAgentStatusChangedEvent};
     use std::collections::HashMap;
@@ -479,12 +483,12 @@ mod tests {
     }
 
     fn fleet_with_one_blocked_session() -> Fleet {
-        let mut fleet = Fleet::with_sessions([("mini", Some("mini"))], 1_000);
+        let mut fleet = Fleet::with_sessions([("mini", Some("mini"), Source::Herdr)], 1_000);
         fleet.apply(
             "mini",
             SessionEvent::Connected {
                 version: "0.9.0".into(),
-                protocol: 22,
+                protocol: Some(22),
             },
             1_001,
         );

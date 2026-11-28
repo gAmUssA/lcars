@@ -1,6 +1,7 @@
-//! Relays plugin actions to the Herdr session that owns the pane. Ops adds
-//! no behaviour of its own here: a focus is Herdr's `agent.focus` or
-//! `pane.focus`, nothing more.
+//! Relays plugin actions to the session that owns the pane. Ops adds no
+//! behaviour of its own here: a Herdr focus is Herdr's `agent.focus` or
+//! `pane.focus`; a Rex focus is Rex's `session.select` plus `focus`, and
+//! raising Rex.app (ADR 0004).
 
 use std::collections::HashMap;
 
@@ -13,21 +14,47 @@ use herdr_compat::api::schema::{
 use crate::herdr::client::request_once;
 use crate::herdr::transport::Transport;
 use crate::model::{Pane, Workspace};
+use crate::rex::cli::{raise_app, RexCli};
+
+/// How actions reach one session.
+#[derive(Debug, Clone)]
+pub enum Backend {
+    Herdr(Transport),
+    Rex(RexCli),
+}
+
+impl From<Transport> for Backend {
+    fn from(transport: Transport) -> Self {
+        Backend::Herdr(transport)
+    }
+}
 
 pub struct ActionRelay {
-    sessions: HashMap<String, Transport>,
+    sessions: HashMap<String, Backend>,
 }
 
 impl ActionRelay {
-    pub fn new(sessions: HashMap<String, Transport>) -> Self {
-        ActionRelay { sessions }
+    pub fn new<B: Into<Backend>>(sessions: HashMap<String, B>) -> Self {
+        ActionRelay {
+            sessions: sessions.into_iter().map(|(k, v)| (k, v.into())).collect(),
+        }
     }
 
-    /// Focus the pane behind `pane` on its session. Panes with a recognised
-    /// agent go through `agent.focus` (which also marks the agent seen);
-    /// plain shells through `pane.focus`.
-    pub async fn focus(&self, pane: &Pane) -> Result<()> {
-        let transport = self.transport_for(pane)?;
+    /// Focus the pane behind `pane` on its session. Returns `true` when the
+    /// pane is already on screen (Rex raises its own app); `false` leaves
+    /// that to the caller. Herdr panes with a recognised agent go through
+    /// `agent.focus` (which also marks the agent seen); plain shells through
+    /// `pane.focus`.
+    pub async fn focus(&self, pane: &Pane) -> Result<bool> {
+        let transport = match self.backend(&pane.session)? {
+            Backend::Rex(rex) => {
+                rex.focus(&pane.workspace_id, Some(&pane.tab_id), Some(&pane.pane_id))
+                    .await?;
+                raise_app().await?;
+                return Ok(true);
+            }
+            Backend::Herdr(transport) => transport,
+        };
         let method = if pane.agent.is_some() {
             Method::AgentFocus(AgentTarget {
                 target: pane.pane_id.clone(),
@@ -43,7 +70,7 @@ impl ActionRelay {
         match request_once(transport, id, method).await? {
             ResponseResult::Ok {}
             | ResponseResult::AgentInfo { .. }
-            | ResponseResult::PaneInfo { .. } => Ok(()),
+            | ResponseResult::PaneInfo { .. } => Ok(false),
             other => bail!("focus on {} returned {other:?}", pane.id),
         }
     }
@@ -52,7 +79,13 @@ impl ActionRelay {
     /// scrollback). Herdr's `pane.scroll` takes an absolute offset, so read
     /// the current one first and clamp. Returns the offset applied.
     pub async fn scroll(&self, pane: &Pane, delta: i64) -> Result<u64> {
-        let transport = self.transport_for(pane)?;
+        let transport = match self.backend(&pane.session)? {
+            Backend::Rex(_) => bail!(
+                "scrolling is not supported for Rex panes yet; scroll {} in Rex itself",
+                pane.id
+            ),
+            Backend::Herdr(transport) => transport,
+        };
         let pane_id = pane.pane_id.clone();
         let id = format!("ops:{}:scroll:{}", pane.session, pane_id);
         let scroll = match request_once(
@@ -103,7 +136,10 @@ impl ActionRelay {
         if text.trim().is_empty() {
             bail!("refusing to send an empty prompt to {}", pane.id);
         }
-        let transport = self.transport_for(pane)?;
+        let transport = match self.backend(&pane.session)? {
+            Backend::Rex(rex) => return rex.prompt(&pane.workspace_id, &pane.pane_id, text).await,
+            Backend::Herdr(transport) => transport,
+        };
         let id = format!("ops:{}:prompt:{}", pane.session, pane.pane_id);
         match request_once(
             transport,
@@ -128,7 +164,12 @@ impl ActionRelay {
         if keys.is_empty() {
             bail!("send_keys for {} needs at least one key", pane.id);
         }
-        let transport = self.transport_for(pane)?;
+        let transport = match self.backend(&pane.session)? {
+            Backend::Rex(rex) => {
+                return rex.send_keys(&pane.workspace_id, &pane.pane_id, keys).await
+            }
+            Backend::Herdr(transport) => transport,
+        };
         let id = format!("ops:{}:keys:{}", pane.session, pane.pane_id);
         let method = if pane.agent.is_some() {
             Method::AgentSendKeys(AgentSendKeysParams {
@@ -149,14 +190,16 @@ impl ActionRelay {
         }
     }
 
-    /// Switch the session's Herdr UI to `workspace`.
+    /// Switch the session's UI to `workspace`: Herdr's workspace, or the Rex
+    /// session shown in Rex.app.
     pub async fn focus_workspace(&self, workspace: &Workspace) -> Result<()> {
-        let transport = self.sessions.get(&workspace.session).ok_or_else(|| {
-            anyhow!(
-                "session `{}` is not configured in ops.toml — the workspace list is stale",
-                workspace.session
-            )
-        })?;
+        let transport = match self.backend(&workspace.session)? {
+            Backend::Rex(rex) => {
+                rex.focus(&workspace.workspace_id, None, None).await?;
+                return raise_app().await;
+            }
+            Backend::Herdr(transport) => transport,
+        };
         let id = format!("ops:{}:ws:{}", workspace.session, workspace.workspace_id);
         match request_once(
             transport,
@@ -172,12 +215,68 @@ impl ActionRelay {
         }
     }
 
-    fn transport_for(&self, pane: &Pane) -> Result<&Transport> {
-        self.sessions.get(&pane.session).ok_or_else(|| {
-            anyhow!(
-                "session `{}` is not configured in ops.toml — the pane list is stale",
-                pane.session
-            )
+    fn backend(&self, session: &str) -> Result<&Backend> {
+        self.sessions.get(session).ok_or_else(|| {
+            anyhow!("session `{session}` is not configured in ops.toml — the deck's view is stale")
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::AgentState;
+    use std::path::PathBuf;
+
+    fn rex_pane() -> Pane {
+        Pane {
+            id: "rex/block:a".into(),
+            session: "rex".into(),
+            workspace_id: "session:r1".into(),
+            tab_id: "window:w1".into(),
+            pane_id: "block:a".into(),
+            agent: Some("claude".into()),
+            name: None,
+            state: AgentState::Working,
+            title: None,
+            cwd: None,
+            model: None,
+            summary: None,
+            focused: false,
+            seq: 0,
+            updated_at_ms: 0,
+            pending_prompt: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn rex_panes_refuse_scroll_and_unknown_sessions_name_the_fix() {
+        let mut sessions = HashMap::new();
+        sessions.insert(
+            "rex".to_string(),
+            Backend::Rex(RexCli::new(PathBuf::from("/nonexistent/rex"))),
+        );
+        let relay = ActionRelay::new(sessions);
+        let err = relay.scroll(&rex_pane(), 3).await.unwrap_err();
+        assert!(
+            err.to_string().contains("not supported for Rex panes"),
+            "{err}"
+        );
+        let mut stray = rex_pane();
+        stray.session = "gone".into();
+        let err = relay
+            .send_keys(&stray, &["enter".into()])
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("not configured in ops.toml"),
+            "{err}"
+        );
+        // A Rex call reaches the rex command, which here is missing.
+        let err = relay
+            .send_keys(&rex_pane(), &["enter".into()])
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("set `rex`"), "{err:#}");
     }
 }
