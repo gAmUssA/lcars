@@ -155,6 +155,7 @@ source = "rex"
 
 - Every Rex session shows as a workspace and every terminal in it as a pane. Rex sessions opened later appear on their own.
 - An agent's state is what it reports with OSC 7501 program status: Claude Code and Codex do once Rex's hooks are installed (`rex skill setup`). A terminal that reports nothing is a shell and gets no key.
+- Rex keeps an agent's `done` until it reports again, so Ops decides when you have seen it: a done turns idle when you tap the key, when you switch to that pane in Rex, or 12 hours after the agent finished.
 - A blocked agent's key shows the question it sent, or the one Ops reads from its screen. Conn and Escape work through `rex send-key`; prompts through `rex send`.
 - A tap selects the Rex session and tab in the Rex app, focuses the pane and brings Rex to the front. Scrolling a Rex pane from the Pane Dial is not supported.
 - Ops uses the `rex` command from PATH or inside `/Applications/Rex.app`; set `rex = "/path/to/rex"` to override. It never starts a Rex server: while Rex is closed the session shows offline. The Session Key tags it `REX`.

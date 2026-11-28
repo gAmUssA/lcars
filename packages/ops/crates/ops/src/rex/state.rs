@@ -24,7 +24,20 @@ pub struct Status {
     /// `effective_app`, else `app`: `claude-code`, `codex`, `cargo`, …
     pub app: Option<String>,
     pub msg: Option<String>,
+    /// When the report arrived (RFC 3339, server clock); identifies a done.
+    pub updated_at: Option<String>,
 }
+
+impl Status {
+    /// A finished record (`done` or `error`) that waits to be looked at.
+    pub fn finished(&self) -> bool {
+        self.state == "done" || self.state == "error"
+    }
+}
+
+/// How long a Rex `done` reads as done when nobody looks at it. Rex keeps the
+/// record until the agent reports again, which can be days.
+pub const DONE_FRESH_MS: u64 = 12 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Block {
@@ -35,6 +48,9 @@ pub struct Block {
     pub cwd: Option<String>,
     /// The question read from the screen of a blocked agent that sent no `msg`.
     pub screen_prompt: Option<String>,
+    /// `updated_at` of the done report the operator has seen: focused from the
+    /// deck, or focus moved onto the block in Rex. A newer done shows again.
+    pub seen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -126,6 +142,7 @@ fn parse_record(record: &Value) -> Option<Status> {
         kind: text(&record["kind"]),
         app: text(&record["effective_app"]).or_else(|| text(&record["app"])),
         msg: text(&record["msg"]),
+        updated_at: text(&record["updated_at"]),
     })
 }
 
@@ -179,6 +196,7 @@ pub fn parse_snapshot(value: &Value) -> Option<Session> {
                     title: text(&extra["title"]["title"]),
                     cwd: process_cwd(&extra["process"]),
                     screen_prompt: None,
+                    seen: None,
                 });
             }
         }
@@ -299,19 +317,51 @@ pub struct State {
 }
 
 impl State {
-    /// Put a fresh snapshot in place, keeping the session's position.
-    pub fn put(&mut self, session: Session) -> bool {
-        match self.sessions.iter_mut().find(|s| s.id == session.id) {
-            Some(slot) if *slot == session => false,
-            Some(slot) => {
-                *slot = session;
-                true
-            }
-            None => {
-                self.sessions.push(session);
-                true
+    /// Put a fresh snapshot in place, keeping the session's position. What
+    /// Ops learned about a block (seen done, screen question) carries over,
+    /// and focus moving onto a finished block marks its done seen.
+    pub fn put(&mut self, mut session: Session) -> bool {
+        let Some(slot) = self.sessions.iter_mut().find(|s| s.id == session.id) else {
+            self.sessions.push(session);
+            return true;
+        };
+        let old = std::mem::take(slot);
+        let focused_now: Vec<String> = session
+            .blocks
+            .iter()
+            .filter(|b| session.is_focused(b))
+            .map(|b| b.id.clone())
+            .collect();
+        for block in &mut session.blocks {
+            if let Some(prev) = old.blocks.iter().find(|b| b.id == block.id) {
+                block.seen = prev.seen.clone();
+                if block.status == prev.status {
+                    block.screen_prompt = prev.screen_prompt.clone();
+                }
+                if focused_now.contains(&block.id) && !old.is_focused(prev) {
+                    block.mark_seen();
+                }
             }
         }
+        let changed = old != session;
+        *slot = session;
+        changed
+    }
+
+    /// The deck focused this block: its current done counts as seen.
+    pub fn mark_seen(&mut self, session: &str, block: &str) -> bool {
+        self.block_mut(session, block).is_some_and(Block::mark_seen)
+    }
+
+    /// When the next unseen done turns stale (unix ms), if any is fresh now.
+    pub fn next_expiry(&self, now_ms: u64) -> Option<u64> {
+        self.sessions
+            .iter()
+            .flat_map(|s| &s.blocks)
+            .filter_map(|b| b.unseen_done_at())
+            .map(|at| at + DONE_FRESH_MS)
+            .filter(|expiry| *expiry > now_ms)
+            .min()
     }
 
     fn block_mut(&mut self, session: &str, block: &str) -> Option<&mut Block> {
@@ -419,15 +469,15 @@ impl State {
         true
     }
 
-    /// The fleet's view of this Rex server. Pane and workspace ids are left
-    /// for the model to prefix with the Ops session name.
-    pub fn fleet(&self) -> (Vec<Pane>, Vec<Workspace>) {
+    /// The fleet's view of this Rex server at `now_ms`. Pane and workspace
+    /// ids are left for the model to prefix with the Ops session name.
+    pub fn fleet(&self, now_ms: u64) -> (Vec<Pane>, Vec<Workspace>) {
         let mut panes = Vec::new();
         let mut workspaces = Vec::new();
         for (index, session) in self.sessions.iter().enumerate() {
             let mut worst: Option<AgentState> = None;
             for block in &session.blocks {
-                let pane = block_pane(session, block);
+                let pane = block_pane(session, block, now_ms);
                 if pane.agent.is_some() && worst.is_none_or(|w| pane.state.urgency() < w.urgency())
                 {
                     worst = Some(pane.state);
@@ -449,17 +499,102 @@ impl State {
     }
 }
 
-fn block_pane(session: &Session, block: &Block) -> Pane {
+impl Session {
+    /// The block holds focus in the session's active window.
+    pub fn is_focused(&self, block: &Block) -> bool {
+        self.active_window.as_deref() == Some(block.window_id.as_str())
+            && self.focused.get(&block.window_id) == Some(&block.id)
+    }
+}
+
+impl Block {
+    fn mark_seen(&mut self) -> bool {
+        let Some(status) = self.status.as_ref().filter(|s| s.finished()) else {
+            return false;
+        };
+        if self.seen == status.updated_at {
+            return false;
+        }
+        self.seen = status.updated_at.clone();
+        true
+    }
+
+    /// Report time (unix ms) of a done nobody has seen yet.
+    fn unseen_done_at(&self) -> Option<u64> {
+        let status = self.status.as_ref().filter(|s| s.finished())?;
+        if self.seen.is_some() && self.seen == status.updated_at {
+            return None;
+        }
+        status.updated_at.as_deref().and_then(parse_rfc3339_ms)
+    }
+
+    /// Done reads as done only while unseen and younger than 12 hours. A done
+    /// without a readable time counts as fresh until seen.
+    fn done_is_fresh(&self, now_ms: u64) -> bool {
+        let Some(status) = self.status.as_ref().filter(|s| s.finished()) else {
+            return false;
+        };
+        if self.seen.is_some() && self.seen == status.updated_at {
+            return false;
+        }
+        match status.updated_at.as_deref().and_then(parse_rfc3339_ms) {
+            Some(at) => now_ms.saturating_sub(at) < DONE_FRESH_MS,
+            None => true,
+        }
+    }
+}
+
+/// Unix milliseconds from an RFC 3339 timestamp as Rex writes it
+/// (`2026-11-18T14:53:13.033247-05:00`, or `Z`).
+pub fn parse_rfc3339_ms(text: &str) -> Option<u64> {
+    let (date, rest) = text.split_once('T')?;
+    let mut ymd = date.split('-').map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (ymd.next()??, ymd.next()??, ymd.next()??);
+    let (time, offset_s) = if let Some(t) = rest.strip_suffix('Z') {
+        (t, 0)
+    } else {
+        let at = rest.rfind(['+', '-'])?;
+        let (t, off) = rest.split_at(at);
+        let sign = if off.starts_with('-') { -1 } else { 1 };
+        let mut hm = off[1..].split(':').map(|p| p.parse::<i64>().ok());
+        (
+            t,
+            sign * (hm.next()?? * 3600 + hm.next().flatten().unwrap_or(0) * 60),
+        )
+    };
+    let mut hms = time.split(':');
+    let h: i64 = hms.next()?.parse().ok()?;
+    let mi: i64 = hms.next()?.parse().ok()?;
+    let sec: f64 = hms.next()?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + h * 3600 + mi * 60 - offset_s;
+    let ms = secs * 1000 + (sec * 1000.0).round() as i64;
+    u64::try_from(ms).ok()
+}
+
+fn block_pane(session: &Session, block: &Block, now_ms: u64) -> Pane {
     let status = block.status.as_ref();
     let agent = status.and_then(|s| s.app.as_deref()).map(agent_name);
     let state = match status {
+        Some(s) if agent.is_some() && s.finished() && !block.done_is_fresh(now_ms) => {
+            AgentState::Idle
+        }
         Some(s) if agent.is_some() => agent_state(&s.state),
         _ => AgentState::Unknown,
     };
     let msg = status.and_then(|s| s.msg.clone());
     let blocked = state == AgentState::Blocked;
-    let focused = session.active_window.as_deref() == Some(block.window_id.as_str())
-        && session.focused.get(&block.window_id) == Some(&block.id);
+    let focused = session.is_focused(block);
     Pane {
         id: String::new(),
         session: String::new(),
@@ -493,6 +628,11 @@ mod tests {
     const BLOCKED_SCREEN: &str =
         include_str!("../../../../../../docs/fixtures/rex-capture-blocked.txt");
 
+    /// The fixtures were recorded on 2026-11-28 around 15:25 EST.
+    fn fixture_now() -> u64 {
+        parse_rfc3339_ms("2026-11-28T15:30:00-05:00").unwrap()
+    }
+
     fn snapshot() -> Session {
         parse_snapshot(&serde_json::from_str(SNAPSHOT).unwrap()).expect("fixture snapshot parses")
     }
@@ -504,7 +644,7 @@ mod tests {
         assert_eq!(session.blocks.len(), 2);
         let mut state = State::default();
         state.put(session);
-        let (panes, workspaces) = state.fleet();
+        let (panes, workspaces) = state.fleet(fixture_now());
         assert_eq!(workspaces.len(), 1);
         assert_eq!(workspaces[0].label, "lcars-probe");
         assert_eq!(workspaces[0].number, 1);
@@ -594,7 +734,7 @@ mod tests {
                     }
                 }
                 Effect::Changed => {
-                    let (panes, _) = state.fleet();
+                    let (panes, _) = state.fleet(fixture_now());
                     if let Some(p) = panes.first() {
                         seen.push((p.agent.clone(), p.state, p.pending_prompt.clone()));
                     }
@@ -640,7 +780,7 @@ mod tests {
         assert_eq!(wanted.len(), 1);
         assert!(state.set_screen_prompt(&wanted[0].0, &wanted[0].1, BLOCKED_SCREEN));
         assert!(state.prompts_to_read().is_empty());
-        let (panes, _) = state.fleet();
+        let (panes, _) = state.fleet(fixture_now());
         let agent = panes.iter().find(|p| p.agent.is_some()).unwrap();
         assert_eq!(
             agent.pending_prompt.as_deref(),
@@ -709,5 +849,130 @@ mod tests {
             ]
         );
         assert_eq!(root_status(&serde_json::json!({"records": {}})), None);
+    }
+    const DONE_AT: &str = "2026-11-18T14:53:13.033247-05:00";
+    const DONE_AT_MS: u64 = 1_795_031_593_033;
+    const HOUR: u64 = 60 * 60 * 1000;
+
+    fn done_block(id: &str, window: &str, updated_at: &str) -> Block {
+        Block {
+            id: id.into(),
+            window_id: window.into(),
+            status: Some(Status {
+                state: "done".into(),
+                app: Some("claude-code".into()),
+                msg: Some("Finished".into()),
+                updated_at: Some(updated_at.into()),
+                ..Status::default()
+            }),
+            ..Block::default()
+        }
+    }
+
+    /// One Rex session with two windows; `front` is the active window.
+    fn two_windows(front: &str, done_at: &str) -> Session {
+        Session {
+            id: "session:s".into(),
+            label: "Tempus".into(),
+            active_window: Some(front.into()),
+            focused: [
+                ("window:a".to_string(), "block:a".to_string()),
+                ("window:b".to_string(), "block:b".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+            blocks: vec![
+                done_block("block:a", "window:a", done_at),
+                done_block("block:b", "window:b", done_at),
+            ],
+        }
+    }
+
+    fn state_of(state: &State, block: &str, now: u64) -> AgentState {
+        state
+            .fleet(now)
+            .0
+            .into_iter()
+            .find(|p| p.pane_id == block)
+            .unwrap()
+            .state
+    }
+
+    #[test]
+    fn rex_timestamps_parse_to_unix_ms() {
+        assert_eq!(parse_rfc3339_ms(DONE_AT), Some(DONE_AT_MS));
+        assert_eq!(
+            parse_rfc3339_ms("2026-11-28T20:25:33Z"),
+            Some(1_795_897_533_000)
+        );
+        assert_eq!(
+            parse_rfc3339_ms("2024-02-29T23:59:59.5+02:00"),
+            Some(1_709_243_999_500)
+        );
+        assert_eq!(parse_rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_rfc3339_ms("yesterday"), None);
+        assert_eq!(parse_rfc3339_ms("2026-13-01T00:00:00Z"), None);
+    }
+
+    #[test]
+    fn a_done_nobody_looks_at_turns_idle_after_twelve_hours() {
+        let mut state = State::default();
+        state.put(two_windows("window:a", DONE_AT));
+        // block:b sits in a window that is not in front: never seen.
+        assert_eq!(
+            state_of(&state, "block:b", DONE_AT_MS + HOUR),
+            AgentState::Done
+        );
+        assert_eq!(
+            state.next_expiry(DONE_AT_MS + HOUR),
+            Some(DONE_AT_MS + 12 * HOUR)
+        );
+        assert_eq!(
+            state_of(&state, "block:b", DONE_AT_MS + 12 * HOUR + 1),
+            AgentState::Idle
+        );
+        assert_eq!(state.next_expiry(DONE_AT_MS + 12 * HOUR + 1), None);
+        // The workspace roll-up follows: nothing fresh is left.
+        let (_, workspaces) = state.fleet(DONE_AT_MS + 13 * HOUR);
+        assert_eq!(workspaces[0].state, AgentState::Idle);
+    }
+
+    #[test]
+    fn a_deck_focus_marks_the_done_seen_until_the_agent_finishes_again() {
+        let mut state = State::default();
+        state.put(two_windows("window:a", DONE_AT));
+        let now = DONE_AT_MS + HOUR;
+        assert!(state.mark_seen("session:s", "block:b"));
+        assert_eq!(state_of(&state, "block:b", now), AgentState::Idle);
+        assert!(!state.mark_seen("session:s", "block:b"), "already seen");
+        // A later turn reports done again: it shows until seen.
+        let effect = state.apply(Event::Status {
+            session: "session:s".into(),
+            block: "block:b".into(),
+            status: done_block("block:b", "window:b", "2026-11-18T16:00:00-05:00").status,
+        });
+        assert_eq!(effect, Effect::Changed);
+        assert_eq!(state_of(&state, "block:b", now + HOUR), AgentState::Done);
+        // Seen is only for finished records.
+        assert!(!state.mark_seen("session:s", "block:missing"));
+    }
+
+    #[test]
+    fn focus_moving_onto_a_finished_block_in_rex_marks_it_seen() {
+        let mut state = State::default();
+        let now = DONE_AT_MS + HOUR;
+        // The done arrives while block:a already has focus: not a look, still done.
+        state.put(two_windows("window:a", DONE_AT));
+        assert_eq!(state_of(&state, "block:a", now), AgentState::Done);
+        // Same picture again changes nothing.
+        assert!(!state.put(two_windows("window:a", DONE_AT)));
+        // The operator switches to window:b in Rex: block:b is seen, block:a is not.
+        assert!(state.put(two_windows("window:b", DONE_AT)));
+        assert_eq!(state_of(&state, "block:b", now), AgentState::Idle);
+        assert_eq!(state_of(&state, "block:a", now), AgentState::Done);
+        // Back to window:a: now block:a is seen too, and block:b stays seen.
+        state.put(two_windows("window:a", DONE_AT));
+        assert_eq!(state_of(&state, "block:a", now), AgentState::Idle);
+        assert_eq!(state_of(&state, "block:b", now), AgentState::Idle);
     }
 }

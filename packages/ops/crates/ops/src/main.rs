@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
-use ops::actions::{ActionRelay, Backend};
+use ops::actions::{ActionRelay, Backend, RexBackend};
 use ops::banners::{Baseline, Notifier};
 use ops::config::{self, Config};
 use ops::herdr::client::SessionClient;
@@ -126,8 +126,15 @@ async fn run(config_path: PathBuf) -> Result<()> {
         if session.source == config::Source::Rex {
             let cli = RexCli::new(session.rex_binary());
             info!(session = %session.name, via = %cli.describe(), "starting rex client");
-            transports.insert(session.name.clone(), Backend::Rex(cli.clone()));
-            tokio::spawn(RexClient::new(session.name.clone(), cli).run(event_tx.clone()));
+            let (seen, seen_rx) = mpsc::unbounded_channel();
+            transports.insert(
+                session.name.clone(),
+                Backend::Rex(RexBackend {
+                    cli: cli.clone(),
+                    seen,
+                }),
+            );
+            tokio::spawn(RexClient::new(session.name.clone(), cli, seen_rx).run(event_tx.clone()));
             continue;
         }
         if let (true, Some(socket)) = (session.is_local(), &session.socket) {
