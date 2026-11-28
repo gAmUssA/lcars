@@ -6,9 +6,14 @@ use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
 use crate::herdr::transport::Transport;
+pub use crate::model::Source;
 
 /// The example shipped beside the crate; printed by `ops --print-default-config`.
 pub const DEFAULT_CONFIG: &str = include_str!("../ops.toml.example");
+
+/// Where Rex.app keeps its command-line tool.
+pub const REX_APP_BINARY: &str =
+    "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex";
 
 /// Default loopback address for the plugin-facing server.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7677";
@@ -61,14 +66,21 @@ fn default_true() -> bool {
     true
 }
 
-/// One Herdr session: one Herdr server and its socket, on this machine or
-/// on a `machine` reached over SSH. Named like Herdr: `herdr session list`
-/// shows the sockets, `herdr --remote <machine>` reaches the same server.
+/// One agent session: a Herdr server and its socket, on this machine or on
+/// a `machine` reached over SSH (named like Herdr: `herdr session list`
+/// shows the sockets); or, with `source = "rex"`, this machine's Rex server
+/// and every Rex session in it (ADR 0004).
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SessionConfig {
     /// Label on the deck and in the API. Unique across the config.
     pub name: String,
+    /// Where the agents come from: `herdr` (default) or `rex`.
+    #[serde(default)]
+    pub source: Source,
+    /// Rex only: path to the `rex` command. Default: `rex` on PATH, then the
+    /// copy inside /Applications/Rex.app (launchd starts Ops with a minimal PATH).
+    pub rex: Option<String>,
     /// SSH alias from `~/.ssh/config` for a session on another machine.
     /// Absent: the session runs on this machine.
     #[serde(alias = "ssh")]
@@ -190,6 +202,27 @@ impl SessionConfig {
         if self.name.is_empty() {
             bail!("a [[sessions]] entry has an empty `name`");
         }
+        if self.source == Source::Rex {
+            for (key, set) in [
+                ("machine", self.machine.is_some()),
+                ("socket", self.socket.is_some()),
+                ("control_path", self.control_path.is_some()),
+            ] {
+                if set {
+                    bail!(
+                        "session `{}` has source = \"rex\" and `{key}`; a Rex session reads this machine's Rex server, remove `{key}`",
+                        self.name
+                    );
+                }
+            }
+            return Ok(());
+        }
+        if self.rex.is_some() {
+            bail!(
+                "session `{}` sets `rex` but its source is herdr; add source = \"rex\" or remove `rex`",
+                self.name
+            );
+        }
         let Some(socket) = &self.socket else {
             bail!(
                 "session `{}` has no `socket` — set it to the Herdr socket path (`herdr session list` prints it)",
@@ -207,9 +240,23 @@ impl SessionConfig {
         Ok(())
     }
 
-    /// True when the session's Herdr runs on this machine.
+    /// True when the session's agents run on this machine.
     pub fn is_local(&self) -> bool {
         self.machine.is_none()
+    }
+
+    /// The `rex` command for a Rex session: the configured path, else `rex`
+    /// on PATH, else the copy inside the app bundle.
+    pub fn rex_binary(&self) -> PathBuf {
+        if let Some(path) = &self.rex {
+            return expand_tilde(path);
+        }
+        let on_path = std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|dir| dir.join("rex"))
+                .find(|candidate| candidate.is_file())
+        });
+        on_path.unwrap_or_else(|| PathBuf::from(REX_APP_BINARY))
     }
 
     /// Build the transport for this session. `state_dir` holds forwarded sockets.
@@ -316,6 +363,38 @@ mod tests {
     }
 
     #[test]
+    fn rex_session_needs_only_a_name() {
+        let config = parse("[[sessions]]\nname = \"rex\"\nsource = \"rex\"\n").unwrap();
+        assert_eq!(config.sessions[0].source, Source::Rex);
+        assert!(config.sessions[0].is_local());
+        let custom =
+            parse("[[sessions]]\nname = \"rex\"\nsource = \"rex\"\nrex = \"/opt/rex/bin/rex\"\n")
+                .unwrap();
+        assert_eq!(
+            custom.sessions[0].rex_binary(),
+            PathBuf::from("/opt/rex/bin/rex")
+        );
+    }
+
+    #[test]
+    fn rex_session_refuses_herdr_transport_keys() {
+        for key in [
+            "machine = \"mini\"",
+            "socket = \"/s\"",
+            "control_path = \"/c\"",
+        ] {
+            let err = parse(&format!(
+                "[[sessions]]\nname = \"rex\"\nsource = \"rex\"\n{key}\n"
+            ))
+            .unwrap_err();
+            assert!(err.to_string().contains("source = \"rex\""), "{err}");
+        }
+        let err = parse("[[sessions]]\nname = \"a\"\nsocket = \"/a\"\nrex = \"/r\"\n").unwrap_err();
+        assert!(err.to_string().contains("source is herdr"), "{err}");
+        assert!(parse("[[sessions]]\nname = \"a\"\nsource = \"tmux\"\nsocket = \"/a\"\n").is_err());
+    }
+
+    #[test]
     fn rejects_duplicate_session_names() {
         let err = parse(&format!("{LOCAL}{LOCAL}")).unwrap_err();
         assert!(err.to_string().contains("duplicate session name"), "{err}");
@@ -368,6 +447,8 @@ mod tests {
     fn remote_session_transport_defaults_control_path_from_machine() {
         let session = SessionConfig {
             name: "talk".into(),
+            source: Source::Herdr,
+            rex: None,
             machine: Some("mini".into()),
             socket: Some("/Users/v/.config/herdr/sessions/talk/herdr.sock".into()),
             control_path: None,

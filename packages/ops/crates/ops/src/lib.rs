@@ -10,6 +10,7 @@ pub mod config;
 pub mod herdr;
 pub mod model;
 pub mod reveal;
+pub mod rex;
 pub mod server;
 
 /// Herdr private protocol this build speaks. Checked against every session's

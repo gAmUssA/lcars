@@ -294,8 +294,8 @@ async fn open(
     let Some(pane) = pane else {
         anyhow::bail!("{target_id} is gone");
     };
-    relay.focus(&pane).await?;
-    if !revealer.reveal(&pane.session).await? {
+    let shown = relay.focus(&pane).await?;
+    if !shown && !revealer.reveal(&pane.session).await? {
         // Remote session or no attached iTerm client: raise the app. `open -a`
         // needs no Automation consent.
         tokio::process::Command::new("/usr/bin/open")
@@ -336,6 +336,7 @@ mod tests {
     fn session(name: &str, connected: bool) -> SessionStatus {
         SessionStatus {
             name: name.into(),
+            source: crate::model::Source::Herdr,
             machine: None,
             local: true,
             connected,

@@ -113,7 +113,10 @@ impl SessionClient {
         if tx
             .send((
                 self.name.clone(),
-                SessionEvent::Connected { version, protocol },
+                SessionEvent::Connected {
+                    version,
+                    protocol: Some(protocol),
+                },
             ))
             .await
             .is_err()
@@ -572,7 +575,7 @@ mod tests {
             events[0],
             SessionEvent::Connected {
                 version: "9.9.9".into(),
-                protocol: HERDR_PROTOCOL
+                protocol: Some(HERDR_PROTOCOL)
             }
         );
         match &events[1] {

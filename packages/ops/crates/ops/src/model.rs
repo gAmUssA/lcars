@@ -166,9 +166,23 @@ pub struct Workspace {
     pub state: AgentState,
 }
 
+/// Where a session's agents come from (ADR 0004).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// One Herdr server, through its socket.
+    #[default]
+    Herdr,
+    /// This machine's Rex server: every Rex session in it, through the `rex` CLI.
+    Rex,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionStatus {
     pub name: String,
+    /// `herdr` or `rex`.
+    #[serde(default)]
+    pub source: Source,
     /// SSH alias of the machine the session runs on; `None` on this machine.
     #[serde(default)]
     pub machine: Option<String>,
@@ -188,7 +202,8 @@ pub struct SessionStatus {
 pub enum SessionEvent {
     Connected {
         version: String,
-        protocol: u32,
+        /// Herdr's socket protocol; Rex has none.
+        protocol: Option<u32>,
     },
     Disconnected {
         error: String,
@@ -222,6 +237,13 @@ pub enum SessionEvent {
     PromptRead {
         pane_id: String,
         prompt: Option<String>,
+    },
+    /// A source that keeps its own picture (Rex) hands over the session's
+    /// whole pane and workspace lists. Replaces both; a pane that did not
+    /// change keeps its `updated_at_ms`, so recency ordering holds.
+    Replace {
+        panes: Vec<Pane>,
+        workspaces: Vec<Workspace>,
     },
     /// The session's workspace list, from a snapshot. Replaces the session's set.
     Workspaces(Vec<WorkspaceInfo>),
@@ -257,17 +279,18 @@ impl Fleet {
     /// One entry per configured session: its name and, for a remote
     /// session, the machine it runs on.
     pub fn with_sessions<'a>(
-        sessions: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+        sessions: impl IntoIterator<Item = (&'a str, Option<&'a str>, Source)>,
         now_ms: u64,
     ) -> Self {
         let mut fleet = Fleet::default();
-        for (name, machine) in sessions {
+        for (name, machine, source) in sessions {
             let local = machine.is_none();
             let machine = machine.map(str::to_string);
             fleet.sessions.insert(
                 name.to_string(),
                 SessionStatus {
                     name: name.to_string(),
+                    source,
                     machine,
                     local,
                     connected: false,
@@ -288,11 +311,11 @@ impl Fleet {
                 let status = self.session_mut(session, now_ms);
                 let changed = !status.connected
                     || status.version.as_deref() != Some(&version)
-                    || status.protocol != Some(protocol)
+                    || status.protocol != protocol
                     || status.error.is_some();
                 status.connected = true;
                 status.version = Some(version);
-                status.protocol = Some(protocol);
+                status.protocol = protocol;
                 status.error = None;
                 if changed {
                     status.updated_at_ms = now_ms;
@@ -481,6 +504,49 @@ impl Fleet {
                 true
             }
             SessionEvent::WorkspacesChanged => false,
+            SessionEvent::Replace { panes, workspaces } => {
+                let before: Vec<Pane> = self.panes_for(session).cloned().collect();
+                let previous: BTreeMap<String, Pane> =
+                    before.iter().map(|p| (p.id.clone(), p.clone())).collect();
+                self.panes.retain(|_, p| p.session != session);
+                for mut pane in panes {
+                    pane.session = session.to_string();
+                    pane.id = Pane::id_for(session, &pane.pane_id);
+                    pane.updated_at_ms = match previous.get(&pane.id) {
+                        Some(old) => {
+                            let mut same = pane.clone();
+                            same.updated_at_ms = old.updated_at_ms;
+                            if same == *old {
+                                old.updated_at_ms
+                            } else {
+                                now_ms
+                            }
+                        }
+                        None => now_ms,
+                    };
+                    self.panes.insert(pane.id.clone(), pane);
+                }
+                let after: Vec<Pane> = self.panes_for(session).cloned().collect();
+                let ws_before: Vec<Workspace> = self
+                    .workspaces
+                    .values()
+                    .filter(|w| w.session == session)
+                    .cloned()
+                    .collect();
+                self.workspaces.retain(|_, w| w.session != session);
+                for mut workspace in workspaces {
+                    workspace.session = session.to_string();
+                    workspace.id = format!("{session}/{}", workspace.workspace_id);
+                    self.workspaces.insert(workspace.id.clone(), workspace);
+                }
+                let ws_after: Vec<Workspace> = self
+                    .workspaces
+                    .values()
+                    .filter(|w| w.session == session)
+                    .cloned()
+                    .collect();
+                before != after || ws_before != ws_after
+            }
             SessionEvent::Workspaces(list) => {
                 let before: Vec<Workspace> = self
                     .workspaces
@@ -541,6 +607,7 @@ impl Fleet {
             .entry(session.to_string())
             .or_insert_with(|| SessionStatus {
                 name: session.to_string(),
+                source: Source::Herdr,
                 machine: None,
                 local: false,
                 connected: false,
@@ -637,13 +704,13 @@ mod tests {
 
     #[test]
     fn connect_then_disconnect_tracks_host_status() {
-        let mut fleet = Fleet::with_sessions([("mini", Some("mini"))], T0);
+        let mut fleet = Fleet::with_sessions([("mini", Some("mini"), Source::Herdr)], T0);
         assert!(!fleet.sessions["mini"].connected);
         assert!(fleet.apply(
             "mini",
             SessionEvent::Connected {
                 version: "0.9.0".into(),
-                protocol: 22
+                protocol: Some(22)
             },
             T0 + 1
         ));
@@ -654,7 +721,7 @@ mod tests {
             "mini",
             SessionEvent::Connected {
                 version: "0.9.0".into(),
-                protocol: 22
+                protocol: Some(22)
             },
             T0 + 2
         ));
@@ -1164,5 +1231,92 @@ mod tests {
             serde_json::from_str::<AgentState>("\"working\"").unwrap(),
             AgentState::Working
         );
+    }
+    fn rex_pane(block: &str, state: AgentState, title: &str) -> Pane {
+        Pane {
+            id: String::new(),
+            session: String::new(),
+            workspace_id: "session:r1".into(),
+            tab_id: "window:w1".into(),
+            pane_id: block.into(),
+            agent: Some("claude".into()),
+            name: None,
+            state,
+            title: Some(title.into()),
+            cwd: None,
+            model: None,
+            summary: None,
+            focused: false,
+            seq: 0,
+            updated_at_ms: 0,
+            pending_prompt: None,
+        }
+    }
+
+    #[test]
+    fn replace_swaps_a_sessions_panes_and_keeps_unchanged_timestamps() {
+        let mut fleet = Fleet::with_sessions(
+            [("rex", None, Source::Rex), ("studio", None, Source::Herdr)],
+            T0,
+        );
+        fleet.apply(
+            "studio",
+            SessionEvent::PaneCreated(Box::new(pane_from_fixture())),
+            T0,
+        );
+        let workspace = Workspace {
+            id: String::new(),
+            session: String::new(),
+            workspace_id: "session:r1".into(),
+            number: 1,
+            label: "Tempus".into(),
+            focused: false,
+            pane_count: 2,
+            state: AgentState::Working,
+        };
+        let first = vec![
+            rex_pane("block:a", AgentState::Working, "Build"),
+            rex_pane("block:b", AgentState::Idle, "Notes"),
+        ];
+        assert!(fleet.apply(
+            "rex",
+            SessionEvent::Replace {
+                panes: first,
+                workspaces: vec![workspace.clone()]
+            },
+            T0 + 10
+        ));
+        assert_eq!(fleet.panes["rex/block:a"].session, "rex");
+        assert_eq!(fleet.workspaces["rex/session:r1"].label, "Tempus");
+        // Same picture again: nothing changes, timestamps stay.
+        let same = vec![
+            rex_pane("block:a", AgentState::Working, "Build"),
+            rex_pane("block:b", AgentState::Idle, "Notes"),
+        ];
+        assert!(!fleet.apply(
+            "rex",
+            SessionEvent::Replace {
+                panes: same,
+                workspaces: vec![workspace.clone()]
+            },
+            T0 + 20
+        ));
+        // block:a blocks, block:b closes.
+        let next = vec![rex_pane("block:a", AgentState::Blocked, "Build")];
+        assert!(fleet.apply(
+            "rex",
+            SessionEvent::Replace {
+                panes: next,
+                workspaces: vec![workspace]
+            },
+            T0 + 30
+        ));
+        assert_eq!(fleet.panes["rex/block:a"].state, AgentState::Blocked);
+        assert_eq!(fleet.panes["rex/block:a"].updated_at_ms, T0 + 30);
+        assert!(!fleet.panes.contains_key("rex/block:b"));
+        // Another session's panes are untouched.
+        assert_eq!(fleet.panes_for("studio").count(), 1);
+        assert_eq!(fleet.sessions["rex"].source, Source::Rex);
+        assert!(fleet.sessions["rex"].local);
     }
 }

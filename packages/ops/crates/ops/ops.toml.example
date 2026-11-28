@@ -49,3 +49,13 @@ name = "research"
 machine = "mini"
 socket = "/Users/me/.config/herdr/sessions/research/herdr.sock"
 control_path = "~/.ssh/cm-mini"
+
+# Agents running in Rex (superlogical's terminal multiplexer) on this
+# machine. One entry covers the whole Rex server: each Rex session shows as a
+# workspace, each terminal as a pane. Agents report their state with OSC 7501;
+# Claude Code and Codex do once `rex skill setup` has run. Ops never starts a
+# Rex server; the session shows offline until Rex is open. `rex` defaults to
+# `rex` on PATH, then the copy inside /Applications/Rex.app.
+# [[sessions]]
+# name = "rex"
+# source = "rex"

@@ -1,0 +1,3 @@
+Which colour do you prefer?
+❯ 1. Red
+  2. Blue
