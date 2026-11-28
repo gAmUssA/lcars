@@ -24,9 +24,13 @@ export type Pane = {
   pending_prompt: string | null;
 };
 
-/** One Herdr session: one Herdr server, local or on a `machine` over SSH. */
+/** Where a session's agents come from: a Herdr server, or this machine's Rex server (ADR 0004). */
+export type Source = "herdr" | "rex";
+
+/** One agent session: a Herdr server (local or on a `machine` over SSH) or a Rex server. */
 export type SessionStatus = {
   name: string;
+  source: Source;
   /** SSH alias of the machine the session runs on; null on the deck's own machine. */
   machine: string | null;
   /** The session's Herdr runs on this machine. */
@@ -82,6 +86,7 @@ export function parseFleetView(text: string): FleetView {
     if (!isRecord(h) || typeof h.name !== "string") throw new Error(`sessions[${i}] has no name`);
     return {
       name: h.name,
+      source: h.source === "rex" ? "rex" : "herdr",
       machine: str(h.machine),
       local: h.local === true,
       connected: h.connected === true,

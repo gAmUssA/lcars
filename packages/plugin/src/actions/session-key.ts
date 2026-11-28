@@ -1,6 +1,7 @@
 // Session Key: one Herdr session per key (a Herdr server, local or on another
-// machine). Colour is its worst agent state, the subtitle counts agents or
-// blocked ones, the corner names the machine. Tap filters the agent keys and
+// machine, or this machine's Rex server). Colour is its worst agent state, the
+// subtitle counts agents or blocked ones, the corner names the machine (REX
+// for Rex). Tap filters the agent keys and
 // Workspace Keys to the session (tap again for all); long press turns the
 // wall page on this deck. Blocked agents elsewhere stay on the wall.
 import streamDeck, {
@@ -99,6 +100,7 @@ export class SessionKeyAction extends SingletonAction<SessionSettings> {
         renderSessionKey({
           name: session.name,
           machine: session.session?.machine ?? null,
+          source: session.session?.source ?? "herdr",
           worst: session.worst,
           agents,
           blocked: session.counts.blocked,

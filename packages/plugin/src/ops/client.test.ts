@@ -5,7 +5,7 @@ import type { FleetView } from "./types";
 
 const view = (n: number): FleetView => ({
   workspaces: [],
-  sessions: [{ name: "h", machine: "h", local: false, connected: true, version: "0.9.4", protocol: 22, error: null, updated_at_ms: n }],
+  sessions: [{ name: "h", source: "herdr" as const, machine: "h", local: false, connected: true, version: "0.9.4", protocol: 22, error: null, updated_at_ms: n }],
   panes: [],
 });
 

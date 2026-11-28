@@ -15,7 +15,7 @@ function s(id: string, over: Partial<Pane> = {}): Pane {
   };
 }
 
-const online = { machine: null, local: false, connected: true, version: null, protocol: null, error: null, updated_at_ms: 0 };
+const online = { source: "herdr" as const, machine: null, local: false, connected: true, version: null, protocol: null, error: null, updated_at_ms: 0 };
 
 const fleet: StripScene = {
   mode: "fleet",
