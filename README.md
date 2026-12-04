@@ -15,7 +15,7 @@ Agents running in Rex count too. One `source = "rex"` entry is this machine's Re
 
 ## Screenshots
 
-Stream Deck XL, agent wall page, top-down: Session Keys and Workspace Keys on row 1 (machine tag, page counter, agent count), a 14-key agent wall on rows 2–3 (session tag top-right, agent logo, state colour, pane title), the global keys and the third-party usage keys on row 4.
+Stream Deck XL, agent wall page, top-down: Session Keys and Workspace Keys on row 1 (machine tag, page counter, agent count), a 14-key agent wall on rows 2–3 (session tag top-right, agent logo, state colour, pane title), the global keys, a fifth Session Key and the third-party usage keys on row 4.
 
 ![Stream Deck app showing the XL LCARS page](docs/images/stream-deck-xl-wall.png)
 
@@ -23,7 +23,7 @@ Stream Deck +: eight paged Inbox Keys, the fleet bar on the touch strip (one blo
 
 ![Stream Deck app showing the Plus LCARS page](docs/images/stream-deck-plus.png)
 
-15-key MK.2, travel page: six Inbox Keys, Attach keys for the local Herdr and the remote machine over mosh and tmux, Dictate, Stop All and Mute Bell.
+15-key MK.2, travel page: six Inbox Keys, four Session Keys, Attach keys for the remote machine over mosh and tmux, Dictate, Stop All and Mute Bell.
 
 ![Stream Deck app showing the MK.2 LCARS travel page](docs/images/stream-deck-mk2-travel.png)
 
@@ -208,11 +208,11 @@ The strip is one 800×100 scene sliced per dial. Fleet bar: one block per sessio
 
 ### XL agent wall
 
-The XL page "LCARS" reads top-down, session → workspace → agent: row 1 is four Session Keys and four Workspace Keys, rows 2–3 are 14 Inbox Keys in **wall** layout (slot n is the n-th agent under the filter in Ops's order, blocked first, then most recent; a long press on a Session Key turns the page), row 4 the global keys. New agents appear as soon as Ops sees their first status event; keys beyond the agent count stay black. The last two keys of rows 3 and 4 hold the third-party usage keys: Claude & Codex Usage (`com.singerous.ai-limits`) and AI Usage (`com.len.limits`), one Claude and one Codex key each. Those plugins ship encrypted manifests, so their keys are written as raw actions with the ids read from their bundled code.
+The XL page "LCARS" reads top-down, session → workspace → agent: row 1 is four Session Keys and four Workspace Keys, rows 2–3 are 14 Inbox Keys in **wall** layout (slot n is the n-th agent under the filter in Ops's order, blocked first, then most recent; a long press on a Session Key turns the page), row 4 the global keys and a fifth Session Key for a fifth session. New agents appear as soon as Ops sees their first status event; keys beyond the agent count stay black. The last two keys of rows 3 and 4 hold the third-party usage keys: Claude & Codex Usage (`com.singerous.ai-limits`) and AI Usage (`com.len.limits`), one Claude and one Codex key each. Those plugins ship encrypted manifests, so their keys are written as raw actions with the ids read from their bundled code.
 
 ### Travel deck (15-key MK.2)
 
-Page "LCARS travel": six Inbox Keys in wall layout, three Session Keys, Attach keys for the local Herdr and the remote machine over mosh and tmux, Dictate, Stop All and Mute Bell.
+Page "LCARS travel": six Inbox Keys in wall layout, four Session Keys, Attach keys for the remote machine over mosh and tmux, Dictate, Stop All and Mute Bell.
 
 ### Deck layout
 
