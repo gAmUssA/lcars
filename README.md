@@ -4,14 +4,14 @@ Stream Deck console for coding agents, backed by [Herdr](https://herdr.dev) and 
 
 | Package | What | Stack |
 | --- | --- | --- |
-| `packages/ops` | Ops, the daemon. One connection per Herdr session, plus this machine's Rex server, merged into one fleet of sessions, workspaces and panes, serves the plugin | Rust (cargo workspace) |
+| `packages/ops` | Ops, the daemon. One connection per Herdr session and per Rex server (this machine's or, over the tailnet, another's), merged into one fleet of sessions, workspaces and panes, serves the plugin | Rust (cargo workspace) |
 | `packages/plugin` | LCARS, the Stream Deck plugin. Paints keys, dials and the touch strip; forwards presses to Ops | TypeScript, `@elgato/streamdeck` |
 
 Recon notes, with recorded frames as test fixtures: [docs/herdr-api.md](docs/herdr-api.md) for the Herdr socket, [docs/rex-api.md](docs/rex-api.md) for Rex.
 
 Names follow Herdr. A **machine** is a computer Ops reaches directly or over SSH. A **session** is one Herdr server on a machine (`herdr` starts `default`, `herdr --session NAME` a named one; `herdr session list` shows them). A session holds **workspaces**, a workspace holds **panes**, and a pane may run an **agent**. Ops connects to each session listed in `ops.toml`; the deck shows them as Session Keys, Workspace Keys and agent (Inbox) keys. Design: [docs/adr/0003-herdr-naming-and-session-filters.md](docs/adr/0003-herdr-naming-and-session-filters.md).
 
-Agents running in Rex count too. One `source = "rex"` entry is this machine's Rex server as one session: each Rex session is a workspace, each terminal a pane, and the agent's state is what it reports with OSC 7501 program status. See [Agents in Rex](#agents-in-rex) and [docs/adr/0004-rex-as-an-agent-source.md](docs/adr/0004-rex-as-an-agent-source.md).
+Agents running in Rex count too. One `source = "rex"` entry is a Rex server (this machine's, or another's with `server`) as one session: each Rex session is a workspace, each terminal a pane, and the agent's state is what it reports with OSC 7501 program status. See [Agents in Rex](#agents-in-rex) and [docs/adr/0004-rex-as-an-agent-source.md](docs/adr/0004-rex-as-an-agent-source.md).
 
 ## Screenshots
 
@@ -159,6 +159,20 @@ source = "rex"
 - A blocked agent's key shows the question it sent, or the one Ops reads from its screen. Conn and Escape work through `rex send-key`; prompts through `rex send`.
 - A tap selects the Rex session and tab in the Rex app, focuses the pane and brings Rex to the front. Scrolling a Rex pane from the Pane Dial is not supported.
 - Ops uses the `rex` command from PATH or inside `/Applications/Rex.app`; set `rex = "/path/to/rex"` to override. It never starts a Rex server: while Rex is closed the session shows offline. The Session Key tags it `REX`.
+
+Rex on another Mac (for a deck away from the machine running the agents) works through Rex's own tailnet serving, not SSH ([ADR 0005](docs/adr/0005-remote-rex-over-the-tailnet.md)). On that machine, `rex server tailscale on` turns serving on and `rex server status` prints the `https://` endpoint. Then add:
+
+```toml
+[[sessions]]
+name = "studio"
+source = "rex"
+server = "https://studio-rex.example.ts.net"   # or a `rex hosts` label
+```
+
+- Every Rex call gets `-S <server>`. Rex admits the caller by Tailscale identity (the node owner by default), and `rex -S <server> whoami` checks it.
+- This Mac needs Rex installed for the `rex` command. Its own Rex server does not have to run.
+- The Session Key names the machine (the endpoint's first label) instead of `REX`.
+- A tap selects the pane on the remote server and brings this Mac's Rex.app forward. When the remote server has no app client, or more than one, only the pane focus happens.
 
 ### Desktop banners
 

@@ -15,7 +15,7 @@ Stream Deck console for coding agents. Read `docs/HANDOFF.md` before changing ar
 - Ops: Rust, built on kcosr's `herdr-compat` crate pinned by git revision (baseline Herdr 0.9.3; verified against 0.9.4 and 0.9.0, protocol 22). Cargo workspace in `packages/ops`.
 - Plugin: Node 20+/TypeScript, `@elgato/streamdeck` v3, fork of timvdhoorn/stream-deck-herdr-plugin. Thin: paint keys, forward presses to Ops over HTTP + WebSocket with the token from `~/.local/state/ops/token`.
 - Skill: `packages/skill/lcars`, symlinked into `~/.claude/skills` by `make install-skill`.
-- Agent sources: Herdr (every machine runs it) and Rex on this machine (`source = "rex"`, ADR 0004). No other agent discovery path.
+- Agent sources: Herdr (every machine runs it) and Rex (`source = "rex"`, ADR 0004; another machine's Rex server by `server`, ADR 0005). No other agent discovery path.
 
 ## Herdr rules
 
@@ -28,7 +28,7 @@ Stream Deck console for coding agents. Read `docs/HANDOFF.md` before changing ar
 
 ## Rex rules
 
-- One `[[sessions]] source = "rex"` entry is this machine's whole Rex server: Rex sessions are workspaces, windows are tabs, terminal blocks are panes.
+- One `[[sessions]] source = "rex"` entry is one whole Rex server, this machine's or, with `server`, another machine's over Rex's own tailnet serving (`rex -S`, ADR 0005): Rex sessions are workspaces, windows are tabs, terminal blocks are panes.
 - State comes from each block's root OSC 7501 program status record, through `rex events --all --json` and one Lua snapshot per Rex session. Never poll.
 - Confirm Rex commands from `rex <command> --help`, `rex api describe` and `docs/rex-api.md`. Re-record `docs/fixtures/rex-*` in a throwaway Rex session, never from the operator's sessions.
 
@@ -41,7 +41,8 @@ Stream Deck console for coding agents. Read `docs/HANDOFF.md` before changing ar
 
 - No cloud relay. No telemetry. No push to phone.
 - No tmux state scraping. tmux is for Attach keys and last-resort `send-keys` only.
-- SSH over Tailscale only, riding a ControlMaster the user opens. No port forwarding beyond the socket forward, no relay, no passphrase-less keys.
+- Herdr on another machine: SSH over Tailscale only, riding a ControlMaster the user opens. No port forwarding beyond the socket forward, no relay, no passphrase-less keys.
+- Rex on another machine: only Rex's tailnet serving with Tailscale identity (`rex -S`, ADR 0005). Never anonymous TCP (`--allow-anonymous`), and Ops never changes a Rex server's settings.
 - Terminals are iTerm2 and Rex. Do not add others.
 - Ops never starts a Rex server (`--autostart=false` on every `rex` call) and never puts text for a Rex terminal on a command line.
 - Ops listens on loopback and requires the bearer token on every endpoint but `/healthz`.

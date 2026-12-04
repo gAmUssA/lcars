@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Rex on another machine reaches the deck (ADR 0005). A `source = "rex"` session takes `server`, the other machine's Rex tailnet endpoint (or a `rex hosts` label), and Ops passes `rex -S <server>` on every call. A travelling deck can now see Studio's Rex agents. Auth is Rex's own Tailscale identity, not SSH; AGENTS.md's SSH-only rule now applies to Herdr, and Rex stays off anonymous TCP. The Session Key names the remote machine instead of `REX`. A tap on a remote pane still focuses the pane when the remote server's app client can't be chosen.
+
 ## 0.1.2 — 2026-12-04
 
 - Deck pages without local Herdr: on the MK.2 travel page and the XL a Session Key takes the slot of the local Herdr Attach key, so the MK.2 shows four sessions and the XL has room for a fifth.

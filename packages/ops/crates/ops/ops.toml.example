@@ -59,3 +59,12 @@ control_path = "~/.ssh/cm-mini"
 # [[sessions]]
 # name = "rex"
 # source = "rex"
+#
+# Rex on another machine (ADR 0005): that machine's Rex server must serve on
+# the tailnet (`rex server tailscale on`; `rex server status` there prints the
+# https endpoint). Ops passes `-S <server>` to every rex call; callers are
+# admitted by Tailscale identity. A `rex hosts` label works too.
+# [[sessions]]
+# name = "studio"
+# source = "rex"
+# server = "https://studio-rex.example.ts.net"
