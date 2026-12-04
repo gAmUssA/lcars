@@ -37,3 +37,18 @@ Observed against Rex server 0.0.1793981048 (CLI 0.1.0-preview.25, app 0.1.0-prev
 - Showing a pane: `rex do session.select session_id=… window_id=…` runs on the Rex app client (picked automatically when exactly one app is connected), then `rex focus -s SESSION BLOCK`, then `open -b com.superlogical.rex` raises the app.
 - No scroll API for a terminal block was found; Ops refuses scroll on Rex panes.
 - The app client does not report which session it shows, so Ops cannot tell which Rex session is in front; `focused` means the focused block of the session's active window.
+
+## Remote servers
+
+Observed 2026-12-04 on Studio, calling its own server through its tailnet endpoint (the same calls a second Mac makes).
+
+- A Rex server can serve its API on the tailnet: `rex server tailscale on`, or `rex server run --tailscale`. `rex server status` then prints `tailscale: running · <node>.<tailnet>.ts.net` and an `https://` endpoint. Callers are admitted by Tailscale identity, the node owner by default (`--tailscale-allow-tailnet-members` widens that). `--allow-anonymous` is only for plain TCP listeners; Ops never uses it.
+- Every command takes `-S SERVER`: an address (a value with a port is always an address; the `https://` endpoint works) or a label from `rex hosts`. Labels live in the Rex "home" and every device that follows that home sees them. With no reachable home, use the address.
+- `rex -S <endpoint> whoami` reports `you: <account> over tailscale via tailscale from <node>, acting as <user>`.
+- These work unchanged over `-S`:
+  - reads: `ls --json`, `api call server.version`, `do -s S -e <lua>` (the snapshot), `capture`;
+  - `events --all --json`, which streams the same `session_event` → `block_event` lines;
+  - actions: `send` (stdin), `send-key`, `focus -s S B` and `do session.select`.
+- `client ls --json` lists the server's clients. The app client has `info.kind = "app"`. A Rex.app on another Mac attached to the same server would add a second app client; then `rex do session.select` needs `-C`. Ops logs that failure on a remote server and still focuses the block (ADR 0005).
+- `--autostart=false` still applies: with `-S` it never starts a server on either machine.
+
