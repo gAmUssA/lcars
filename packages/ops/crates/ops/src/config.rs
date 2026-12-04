@@ -68,8 +68,9 @@ fn default_true() -> bool {
 
 /// One agent session: a Herdr server and its socket, on this machine or on
 /// a `machine` reached over SSH (named like Herdr: `herdr session list`
-/// shows the sockets); or, with `source = "rex"`, this machine's Rex server
-/// and every Rex session in it (ADR 0004).
+/// shows the sockets); or, with `source = "rex"`, a Rex server and every
+/// Rex session in it: this machine's, or another one's over its own
+/// tailnet endpoint (`server`, ADR 0005).
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SessionConfig {
@@ -81,6 +82,10 @@ pub struct SessionConfig {
     /// Rex only: path to the `rex` command. Default: `rex` on PATH, then the
     /// copy inside /Applications/Rex.app (launchd starts Ops with a minimal PATH).
     pub rex: Option<String>,
+    /// Rex only: the Rex server on another machine, as `rex -S` takes it: a
+    /// server address (`https://<node>.<tailnet>.ts.net`) or a `rex hosts`
+    /// label. Absent: this machine's Rex server.
+    pub server: Option<String>,
     /// SSH alias from `~/.ssh/config` for a session on another machine.
     /// Absent: the session runs on this machine.
     #[serde(alias = "ssh")]
@@ -210,16 +215,28 @@ impl SessionConfig {
             ] {
                 if set {
                     bail!(
-                        "session `{}` has source = \"rex\" and `{key}`; a Rex session reads this machine's Rex server, remove `{key}`",
+                        "session `{}` has source = \"rex\" and `{key}`; a Rex session reaches its server through Rex, remove `{key}` (use `server` for a Rex server on another machine)",
                         self.name
                     );
                 }
+            }
+            if self.server.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                bail!(
+                    "session `{}` has an empty `server`; set it to the Rex server's address (`rex whoami` on that machine prints its tailnet https endpoint) or remove it",
+                    self.name
+                );
             }
             return Ok(());
         }
         if self.rex.is_some() {
             bail!(
                 "session `{}` sets `rex` but its source is herdr; add source = \"rex\" or remove `rex`",
+                self.name
+            );
+        }
+        if self.server.is_some() {
+            bail!(
+                "session `{}` sets `server` but its source is herdr; add source = \"rex\" or reach Herdr with `machine` and `socket`",
                 self.name
             );
         }
@@ -242,7 +259,15 @@ impl SessionConfig {
 
     /// True when the session's agents run on this machine.
     pub fn is_local(&self) -> bool {
-        self.machine.is_none()
+        self.machine.is_none() && self.server.is_none()
+    }
+
+    /// The machine shown for this session: the SSH alias, or for a remote
+    /// Rex server its short name. `None` on this machine.
+    pub fn machine_label(&self) -> Option<String> {
+        self.machine
+            .clone()
+            .or_else(|| self.server.as_deref().map(server_label))
     }
 
     /// The `rex` command for a Rex session: the configured path, else `rex`
@@ -277,6 +302,23 @@ impl SessionConfig {
             control_path,
             state_dir.join(format!("{}.sock", self.name)),
         )
+    }
+}
+
+/// Short name of a Rex server for the deck: a `rex hosts` label as is; for
+/// an address, the first label of its host name
+/// (`https://studio-rex.example.ts.net` → `studio-rex`); an IP address whole.
+pub fn server_label(server: &str) -> String {
+    let rest = server.split_once("://").map_or(server, |(_, rest)| rest);
+    let host = rest.split(['/', ':']).next().unwrap_or(rest);
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return host.to_string();
+    }
+    let short = host.split('.').next().unwrap_or(host);
+    if short.is_empty() {
+        server.to_string()
+    } else {
+        short.to_string()
     }
 }
 
@@ -449,6 +491,7 @@ mod tests {
             name: "talk".into(),
             source: Source::Herdr,
             rex: None,
+            server: None,
             machine: Some("mini".into()),
             socket: Some("/Users/v/.config/herdr/sessions/talk/herdr.sock".into()),
             control_path: None,
@@ -467,5 +510,40 @@ mod tests {
             }
             other => panic!("expected ssh transport, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_remote_rex_session_takes_a_server_and_shows_its_short_name() {
+        let config = parse(
+            "[[sessions]]\nname = \"studio\"\nsource = \"rex\"\nserver = \"https://studio-rex.example.ts.net\"\n",
+        )
+        .unwrap();
+        let session = &config.sessions[0];
+        assert!(!session.is_local());
+        assert_eq!(session.machine_label().as_deref(), Some("studio-rex"));
+        let local = parse("[[sessions]]\nname = \"rex\"\nsource = \"rex\"\n").unwrap();
+        assert!(local.sessions[0].is_local());
+        assert_eq!(local.sessions[0].machine_label(), None);
+    }
+
+    #[test]
+    fn server_labels_strip_scheme_port_and_domain() {
+        assert_eq!(server_label("studio"), "studio");
+        assert_eq!(
+            server_label("https://studio-rex.example.ts.net"),
+            "studio-rex"
+        );
+        assert_eq!(server_label("studio.example.ts.net:7443"), "studio");
+        assert_eq!(server_label("100.64.0.1:7443"), "100.64.0.1");
+    }
+
+    #[test]
+    fn server_is_refused_on_herdr_sessions_and_when_empty() {
+        let err = parse("[[sessions]]\nname = \"x\"\nsocket = \"/s\"\nserver = \"studio\"\n")
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("source is herdr"), "{err:#}");
+        let err =
+            parse("[[sessions]]\nname = \"x\"\nsource = \"rex\"\nserver = \" \"\n").unwrap_err();
+        assert!(format!("{err:#}").contains("empty `server`"), "{err:#}");
     }
 }

@@ -109,11 +109,13 @@ async fn run(config_path: PathBuf) -> Result<()> {
         }
     }
 
+    let machines: Vec<Option<String>> = config.sessions.iter().map(|s| s.machine_label()).collect();
     let mut fleet = Fleet::with_sessions(
         config
             .sessions
             .iter()
-            .map(|s| (s.name.as_str(), s.machine.as_deref(), s.source)),
+            .zip(&machines)
+            .map(|(s, machine)| (s.name.as_str(), machine.as_deref(), s.source)),
         now_ms(),
     );
     let (view_tx, view_rx) = watch::channel(Arc::new(FleetView::from_fleet(&fleet)));
@@ -124,7 +126,7 @@ async fn run(config_path: PathBuf) -> Result<()> {
     let mut local_sockets = std::collections::HashMap::new();
     for session in &config.sessions {
         if session.source == config::Source::Rex {
-            let cli = RexCli::new(session.rex_binary());
+            let cli = RexCli::new(session.rex_binary()).with_server(session.server.clone());
             info!(session = %session.name, via = %cli.describe(), "starting rex client");
             let (seen, seen_rx) = mpsc::unbounded_channel();
             transports.insert(
