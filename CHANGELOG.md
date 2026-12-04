@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 — 2026-12-04
 
+- Deck pages without local Herdr: on the MK.2 travel page and the XL a Session Key takes the slot of the local Herdr Attach key, so the MK.2 shows four sessions and the XL has room for a fifth.
+- Dependencies: anyhow 1.0.105, toml 1.2.3.
 - Rex agents no longer stay `done` for days. Rex keeps a done record until the agent reports again, so finished agents led the wall right after blocked ones. Ops now shows a Rex done as idle once the deck focuses the pane (key tap or banner click), once focus moves onto it inside Rex, or 12 hours after the report; a later done shows again. `docs/rex-api.md` no longer claims Rex clears done itself.
 - Agents running in Rex reach the deck (ADR 0004). `[[sessions]] source = "rex"` makes this machine's Rex server one session: Rex sessions are workspaces, terminals are panes, and each agent's state is its OSC 7501 program status (`error` shows as done). Ops follows `rex events --all --json`, never starts a Rex server, sends prompts over stdin, and on a tap selects the pane in Rex and raises the app. Scrolling a Rex pane is refused. Sessions carry a `source` field (`herdr` or `rex`); the Session Key tags a Rex server `REX`. AGENTS.md now names Herdr and Rex as the agent sources and iTerm2 and Rex as the terminals; `docs/rex-api.md` records what Rex does.
 - Paged Inbox Keys page by how many the deck has (highest paged slot plus one) instead of a fixed 8, so a Plus page that gives a key to something else still shows every agent; the Scroll Dial counts pages the same way.
