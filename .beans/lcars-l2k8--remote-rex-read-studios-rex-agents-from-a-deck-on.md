@@ -1,10 +1,11 @@
 ---
 # lcars-l2k8
 title: 'Remote Rex: read Studio''s Rex agents from a deck on another Mac'
-status: draft
+status: in-progress
 type: feature
+priority: normal
 created_at: 2026-12-04T23:13:05Z
-updated_at: 2026-12-04T23:13:05Z
+updated_at: 2026-12-04T23:23:38Z
 ---
 
 Herdr on Studio is retired (2026-12-04), so Studio's agents live only in Rex. Ops reads Rex only on its own machine (ADR 0004). A deck on the MacBook while travelling therefore shows DS9's Herdr agents and none of Studio's.
@@ -26,9 +27,13 @@ A `source = "rex"` session can point at Rex on another machine. Its agents, focu
 - Rex fixtures are recorded in a throwaway Rex session only.
 
 ## Checklist
-- [ ] confirm the `rex -S` transport and auth from `rex hosts --help` and the Rex docs; record them in docs/rex-api.md
-- [ ] choose the transport; write the ADR
-- [ ] config: `machine` on a rex session (validation, example config)
-- [ ] RexCli runs remotely; tests with the fake rex script
-- [ ] decide tap/focus behaviour for a remote Rex
+- [x] confirm the `rex -S` transport and auth from `rex hosts --help` and the Rex docs; record them in docs/rex-api.md
+- [x] choose the transport; write the ADR (operator chose Rex `-S`; ADR 0005)
+- [x] config: `server` on a rex session (validation, example config)
+- [x] RexCli runs remotely; tests with the fake rex script
+- [x] decide tap/focus behaviour for a remote Rex (select best-effort, block focus, raise local Rex.app)
 - [ ] live check from the MacBook deck against Studio's Rex
+
+## Progress
+
+2026-12-04: Studio ran a second Ops against its own Rex tailnet endpoint. It saw the same 19 agents and 15 workspaces as the local Ops. A throwaway probe agent was blocked, focused (revealed, Rex frontmost) and prompted over -S. Still open: the live check from a deck on the MacBook, and which app client a remote select reaches when the MacBook's Rex.app is attached to Studio.

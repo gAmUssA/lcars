@@ -26,21 +26,53 @@ pub const REX_BUNDLE_ID: &str = "com.superlogical.rex";
 #[derive(Debug, Clone)]
 pub struct RexCli {
     binary: PathBuf,
+    /// Another machine's Rex server, passed as `-S` (ADR 0005); `None` is
+    /// this machine's.
+    server: Option<String>,
 }
 
 impl RexCli {
     pub fn new(binary: PathBuf) -> Self {
-        RexCli { binary }
+        RexCli {
+            binary,
+            server: None,
+        }
+    }
+
+    /// Talk to the Rex server at `server` (a `rex -S` address or host label).
+    pub fn with_server(mut self, server: Option<String>) -> Self {
+        self.server = server;
+        self
+    }
+
+    pub fn is_remote(&self) -> bool {
+        self.server.is_some()
     }
 
     pub fn describe(&self) -> String {
-        format!("rex at {}", self.binary.display())
+        match &self.server {
+            Some(server) => format!("rex at {} -S {server}", self.binary.display()),
+            None => format!("rex at {}", self.binary.display()),
+        }
+    }
+
+    /// What to check when a call fails: the local server, or the remote one.
+    fn check_hint(&self) -> String {
+        match &self.server {
+            Some(server) => format!(
+                "check the server with `rex -S {server} whoami`, and `rex server status` on that machine for its tailnet endpoint"
+            ),
+            None => "open Rex, or check the server with `rex whoami`".to_string(),
+        }
     }
 
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(&self.binary);
+        command.arg("--autostart=false");
+        if let Some(server) = &self.server {
+            command.arg("-S").arg(server);
+        }
         command
-            .arg("--autostart=false")
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -63,18 +95,20 @@ impl RexCli {
             .await
             .map_err(|_| {
                 anyhow!(
-                    "`rex {}` did not answer within {}s — is Rex running? (`rex whoami`)",
+                    "`rex {}` did not answer within {}s — {}",
                     args.first().unwrap_or(&""),
-                    CALL_TIMEOUT.as_secs()
+                    CALL_TIMEOUT.as_secs(),
+                    self.check_hint()
                 )
             })??;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             bail!(
-                "`rex {}` exited {}: {} — open Rex, or check the server with `rex whoami`",
+                "`rex {}` exited {}: {} — {}",
                 args.first().unwrap_or(&""),
                 output.status,
-                stderr.trim().chars().take(300).collect::<String>()
+                stderr.trim().chars().take(300).collect::<String>(),
+                self.check_hint()
             );
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -146,6 +180,8 @@ impl RexCli {
 
     /// Show a Rex session (and window) in the Rex app, then focus the block.
     /// The app client is the one `rex do` picks when exactly one is connected.
+    /// On a remote server a failed select is logged and the block focus
+    /// still runs.
     pub async fn focus(
         &self,
         session: &str,
@@ -158,7 +194,15 @@ impl RexCli {
         if let Some(arg) = window_arg.as_deref() {
             args.push(arg);
         }
-        self.run(&args, None).await?;
+        match self.run(&args, None).await {
+            Ok(_) => {}
+            // A remote server may have no app client, or several (its own
+            // machine's and this one's); the block focus below still lands.
+            Err(err) if self.is_remote() && block.is_some() => {
+                tracing::warn!(error = %format!("{err:#}"), "rex session.select failed on the remote server; focusing the block only");
+            }
+            Err(err) => return Err(err),
+        }
         if let Some(block) = block {
             self.run(&["focus", "-s", session, block], None).await?;
         }
@@ -284,5 +328,86 @@ mod tests {
         );
         let (bad, _) = fake_rex("garbage", "not json");
         assert!(format!("{:#}", bad.version().await.unwrap_err()).contains("non-JSON"));
+    }
+
+    #[tokio::test]
+    async fn a_remote_server_rides_on_every_call_and_still_never_autostarts() {
+        let (cli, log) = fake_rex("remote", r#"{"rex_version":"0.1.0"}"#);
+        let cli = cli.with_server(Some("https://studio-rex.example.ts.net".into()));
+        assert!(cli.is_remote());
+        cli.version().await.unwrap();
+        cli.prompt("session:s", "block:b", "hi").await.unwrap();
+        let mut events = cli.events().unwrap();
+        events.wait().await.unwrap();
+        let calls = std::fs::read_to_string(log).unwrap();
+        let argv: Vec<&str> = calls.lines().filter(|l| l.starts_with("argv:")).collect();
+        assert_eq!(
+            argv,
+            [
+                "argv:--autostart=false -S https://studio-rex.example.ts.net api call server.version",
+                "argv:--autostart=false -S https://studio-rex.example.ts.net send -s session:s -b block:b",
+                "argv:--autostart=false -S https://studio-rex.example.ts.net send-key -s session:s -b block:b enter",
+                "argv:--autostart=false -S https://studio-rex.example.ts.net events --all --json",
+            ]
+        );
+        assert!(calls.contains("stdin:hi"), "{calls}");
+    }
+
+    #[tokio::test]
+    async fn a_failing_remote_call_names_the_remote_check() {
+        let dir =
+            std::env::temp_dir().join(format!("ops-fake-rex-{}-remote-fail", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("rex");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho 'cannot reach server' >&2\nexit 1\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cli = RexCli::new(script).with_server(Some("studio".into()));
+        let text = format!("{:#}", cli.version().await.unwrap_err());
+        assert!(text.contains("cannot reach server"), "{text}");
+        assert!(text.contains("rex -S studio whoami"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_remote_focus_survives_a_failed_select_but_a_local_one_does_not() {
+        let dir = std::env::temp_dir().join(format!("ops-fake-rex-{}-select", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("calls.log");
+        let script = dir.join("rex");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf 'argv:%s\\n' \"$*\" >> '{log}'\ncase \"$*\" in *session.select*) echo 'more than one app client' >&2; exit 1;; esac\n",
+                log = log.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let remote = RexCli::new(script.clone()).with_server(Some("studio".into()));
+        remote
+            .focus("session:s", Some("window:w"), Some("block:b"))
+            .await
+            .unwrap();
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            calls.contains("argv:--autostart=false -S studio focus -s session:s block:b"),
+            "{calls}"
+        );
+        let local = RexCli::new(script);
+        let err = local
+            .focus("session:s", Some("window:w"), Some("block:b"))
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("more than one app client"),
+            "{err:#}"
+        );
     }
 }
