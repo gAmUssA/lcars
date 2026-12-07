@@ -201,7 +201,6 @@ async fn sleep_until_opt(at: Option<tokio::time::Instant>) {
 mod tests {
     use super::*;
     use crate::model::AgentState;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
     const SNAPSHOT: &str = include_str!("../../../../../../docs/fixtures/rex-snapshot-probe.json");
@@ -223,15 +222,10 @@ mod tests {
         )
         .unwrap();
         let script = dir.join("rex");
-        std::fs::write(
-            &script,
-            format!(
+        crate::rex::install_fake_script(&script, &format!(
                 "#!/bin/sh\nd='{dir}'\ncase \"$2\" in\n  api) printf '%s' '{{\"rex_version\":\"0.1.0-test\"}}' ;;\n  ls) cat \"$d/ls.json\" ;;\n  do) cat \"$d/snapshot.json\" ;;\n  events) cat \"$d/events.jsonl\"; sleep 2 ;;\n  capture) printf 'Proceed?\\n' ;;\n  *) exit 2 ;;\nesac\n",
                 dir = dir.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ));
         script
     }
 
