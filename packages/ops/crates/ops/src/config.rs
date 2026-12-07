@@ -306,15 +306,25 @@ impl SessionConfig {
 }
 
 /// Short name of a Rex server for the deck: a `rex hosts` label as is; for
-/// an address, the first label of its host name
-/// (`https://studio-rex.example.ts.net` → `studio-rex`); an IP address whole.
+/// an address, the first label of its host name without the `-rex` Rex gives
+/// its tailnet node (`https://studio-rex.example.ts.net` → `studio`); an IP
+/// address whole.
 pub fn server_label(server: &str) -> String {
     let rest = server.split_once("://").map_or(server, |(_, rest)| rest);
     let host = rest.split(['/', ':']).next().unwrap_or(rest);
     if host.parse::<std::net::IpAddr>().is_ok() {
         return host.to_string();
     }
-    let short = host.split('.').next().unwrap_or(host);
+    let first = host.split('.').next().unwrap_or(host);
+    // Rex names its tailnet node `<machine>-rex`; only an address carries it.
+    let short = if host.contains('.') {
+        first
+            .strip_suffix("-rex")
+            .filter(|s| !s.is_empty())
+            .unwrap_or(first)
+    } else {
+        first
+    };
     if short.is_empty() {
         server.to_string()
     } else {
@@ -520,7 +530,7 @@ mod tests {
         .unwrap();
         let session = &config.sessions[0];
         assert!(!session.is_local());
-        assert_eq!(session.machine_label().as_deref(), Some("studio-rex"));
+        assert_eq!(session.machine_label().as_deref(), Some("studio"));
         let local = parse("[[sessions]]\nname = \"rex\"\nsource = \"rex\"\n").unwrap();
         assert!(local.sessions[0].is_local());
         assert_eq!(local.sessions[0].machine_label(), None);
@@ -529,10 +539,12 @@ mod tests {
     #[test]
     fn server_labels_strip_scheme_port_and_domain() {
         assert_eq!(server_label("studio"), "studio");
-        assert_eq!(
-            server_label("https://studio-rex.example.ts.net"),
-            "studio-rex"
-        );
+        assert_eq!(server_label("https://studio-rex.example.ts.net"), "studio");
+        assert_eq!(server_label("https://mini-rex.example.ts.net/"), "mini");
+        // A `rex hosts` label is the operator's own name, kept as given.
+        assert_eq!(server_label("lab-rex"), "lab-rex");
+        assert_eq!(server_label("https://rex.example.ts.net"), "rex");
+        assert_eq!(server_label("https://-rex.example.ts.net"), "-rex");
         assert_eq!(server_label("studio.example.ts.net:7443"), "studio");
         assert_eq!(server_label("100.64.0.1:7443"), "100.64.0.1");
     }

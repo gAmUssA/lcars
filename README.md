@@ -171,7 +171,7 @@ server = "https://studio-rex.example.ts.net"   # or a `rex hosts` label
 
 - Every Rex call gets `-S <server>`. Rex admits the caller by Tailscale identity (the node owner by default), and `rex -S <server> whoami` checks it.
 - This Mac needs Rex installed for the `rex` command. Its own Rex server does not have to run.
-- The Session Key names the machine (the endpoint's first label) instead of `REX`.
+- The Session Key names the machine instead of `REX`: the endpoint's first label without the `-rex` Rex gives its tailnet node (`studio-rex.…` → `STUDIO`), or the `rex hosts` label as given.
 - A tap selects the pane on the remote server and brings this Mac's Rex.app forward. When the remote server has no app client, or more than one, only the pane focus happens.
 
 ### Desktop banners
@@ -190,7 +190,7 @@ One Herdr agent pane per key, slot 1 = most urgent (blocked first, then most rec
 
 ### Session Key
 
-One Herdr session per key, in the order Ops lists them (by name). Colour is the worst agent state in the session, the subtitle counts its agents (or the blocked ones, or `offline`), the top-left corner names the machine (`LOCAL` on this one, `REX` for the Rex server). Tap filters the agent keys and the Workspace Keys to that session, with an orange ring on the key; tap it again to show every session. Long press turns the agent wall to its next page on this deck; the top-right corner shows the page (`1/2`) whenever the wall has more agents than keys.
+One Herdr session per key, in the order Ops lists them (by name). Colour is the worst agent state in the session, the subtitle counts its agents (or the blocked ones, or `offline`), the top-left corner names the machine (`LOCAL` on this one, `REX` for this machine's Rex server, the machine's name for another machine's). Tap filters the agent keys and the Workspace Keys to that session, with an orange ring on the key; tap it again to show every session. Long press turns the agent wall to its next page on this deck; the top-right corner shows the page (`1/2`) whenever the wall has more agents than keys.
 
 A filter never hides a question: a blocked agent in another session stays on the wall, first, with its session tag. The Plus fleet bar and the Session Dial set the same filter.
 
