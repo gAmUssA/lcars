@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A remote Rex server's Session Key names the machine without the `-rex` Rex gives its tailnet node: `https://mini-rex.<tailnet>.ts.net` shows `MINI`, not `MINI-R`. A `rex hosts` label still shows as given.
 - A tap on a Rex agent works again when another Mac's Rex.app is attached to this machine's Rex server. Rex then has two app clients and refused `session.select` as ambiguous, so the key did nothing. Ops now sends the select to this machine's Rex.app (`-C`, the app client on the unix socket), and with none it still focuses the pane.
 - Closing a Rex session no longer takes every Rex agent off the deck. Rex reports a vanished session as `session target "…" not found`, which Ops did not recognise, so it dropped and reconnected the whole Rex link.
 - Rex on another machine reaches the deck (ADR 0005). A `source = "rex"` session takes `server`, the other machine's Rex tailnet endpoint (or a `rex hosts` label), and Ops passes `rex -S <server>` on every call. A travelling deck can now see Studio's Rex agents. Auth is Rex's own Tailscale identity, not SSH; AGENTS.md's SSH-only rule now applies to Herdr, and Rex stays off anonymous TCP. The Session Key names the remote machine instead of `REX`. A tap on a remote pane still focuses the pane when the remote server's app client can't be chosen.
