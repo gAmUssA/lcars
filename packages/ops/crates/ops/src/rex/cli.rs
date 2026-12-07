@@ -327,16 +327,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("calls.log");
         let script = dir.join("rex");
-        std::fs::write(
-            &script,
-            format!(
+        crate::rex::install_fake_script(&script, &format!(
                 "#!/bin/sh\nprintf 'argv:%s\\n' \"$*\" >> '{log}'\nif [ ! -t 0 ]; then printf 'stdin:%s\\n' \"$(cat)\" >> '{log}'; fi\nprintf '%s' '{reply}'\n",
                 log = log.display()
-            ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ));
         (RexCli::new(script), log)
     }
 
@@ -361,16 +355,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("calls.log");
         let script = dir.join("rex");
-        std::fs::write(
+        crate::rex::install_fake_script(
             &script,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf 'argv:%s\\n' \"$*\" >> '{log}'\ncase \"$*\" in\n{cases}\nesac\n",
                 log = log.display()
             ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         (script, log)
     }
 
@@ -516,13 +507,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("rex");
-        std::fs::write(
+        crate::rex::install_fake_script(
             &script,
             "#!/bin/sh\necho 'cannot reach server' >&2\nexit 1\n",
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let cli = RexCli::new(script).with_server(Some("studio".into()));
         let text = format!("{:#}", cli.version().await.unwrap_err());
         assert!(text.contains("cannot reach server"), "{text}");
