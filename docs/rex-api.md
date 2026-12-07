@@ -34,7 +34,7 @@ Observed against Rex server 0.0.1793981048 (CLI 0.1.0-preview.25, app 0.1.0-prev
 
 - Text: `rex send -s SESSION -b BLOCK` reads the text from stdin (kept out of argv), then `rex send-key … enter`.
 - Keys: `rex send-key -s SESSION -b BLOCK escape ctrl+c enter` (Rex's key syntax; `esc` from Herdr becomes `escape`).
-- Showing a pane: `rex do session.select session_id=… window_id=…` runs on the Rex app client (picked automatically when exactly one app is connected), then `rex focus -s SESSION BLOCK`, then `open -b com.superlogical.rex` raises the app.
+- Showing a pane: `rex do -C CLIENT session.select session_id=… window_id=…` runs on this machine's Rex.app, then `rex focus -s SESSION BLOCK`, then `open -b com.superlogical.rex` raises the app. Without `-C`, Rex picks the app client only when exactly one is connected and otherwise fails with `client target default is ambiguous: multiple app clients are connected` (Rex 1.0.2-preview.1). Ops finds this machine's Rex.app in `rex client ls --json`: the one connected `info.kind = "app"` client whose `principal.transport` is `unix`; a Rex.app on another Mac attaches over `tailscale`. With no single such client, Ops skips the select and still focuses the block.
 - No scroll API for a terminal block was found; Ops refuses scroll on Rex panes.
 - The app client does not report which session it shows, so Ops cannot tell which Rex session is in front; `focused` means the focused block of the session's active window.
 
@@ -49,6 +49,6 @@ Observed 2026-12-04 on Studio, calling its own server through its tailnet endpoi
   - reads: `ls --json`, `api call server.version`, `do -s S -e <lua>` (the snapshot), `capture`;
   - `events --all --json`, which streams the same `session_event` → `block_event` lines;
   - actions: `send` (stdin), `send-key`, `focus -s S B` and `do session.select`.
-- `client ls --json` lists the server's clients. The app client has `info.kind = "app"`. A Rex.app on another Mac attached to the same server would add a second app client; then `rex do session.select` needs `-C`. Ops logs that failure on a remote server and still focuses the block (ADR 0005).
+- `client ls --json` lists the server's clients. The app client has `info.kind = "app"`. A Rex.app on another Mac attached to the same server adds a second app client (seen 2026-12-07: Mini's Rex.app on Studio's server); then `rex do session.select` needs `-C`. Against a remote server Ops does not know which app client is this machine's, so it runs the select without `-C`, logs a failure and still focuses the block (ADR 0005).
 - `--autostart=false` still applies: with `-S` it never starts a server on either machine.
 
