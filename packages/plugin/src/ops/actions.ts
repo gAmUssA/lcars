@@ -12,8 +12,8 @@ export type OpsActions = {
   prompt(paneId: string, text: string): Promise<void>;
   /** Press Herdr logical keys (`enter`, `esc`, …) in the pane. */
   sendKeys(paneId: string, keys: string[]): Promise<void>;
-  /** Switch a session's Herdr to the workspace (`session/w1`). */
-  focusWorkspace(workspaceId: string): Promise<void>;
+  /** Switch a session to the workspace (`session/w1`); true when Ops already put it on screen (Rex). */
+  focusWorkspace(workspaceId: string): Promise<boolean>;
 };
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -65,7 +65,8 @@ export function createOpsActions(opts: { url: string; token?: () => string | nul
       await send({ action: "send_keys", pane: paneId, keys });
     },
     focusWorkspace: async (workspaceId) => {
-      await send({ action: "focus_workspace", workspace: workspaceId });
+      const result = await send({ action: "focus_workspace", workspace: workspaceId });
+      return result.revealed === true;
     },
   };
 }
