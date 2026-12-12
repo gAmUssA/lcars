@@ -46,6 +46,13 @@ test("focus reports whether Ops revealed the iTerm session", async () => {
   expect(await createOpsActions({ url }).focus("studio/w1:p1")).toBe(true);
 });
 
+test("focusWorkspace reports whether Ops already showed the workspace", async () => {
+  const shown = await serve(200, '{"ok":true,"revealed":true}');
+  expect(await createOpsActions({ url: shown.url }).focusWorkspace("rex/session:a")).toBe(true);
+  const herdr = await serve(200, '{"ok":true,"revealed":false}');
+  expect(await createOpsActions({ url: herdr.url }).focusWorkspace("studio/w1")).toBe(false);
+});
+
 test("a failure surfaces the status and Ops's error text", async () => {
   const { url } = await serve(502, '{"ok":false,"error":"no SSH master for mini"}');
   await expect(createOpsActions({ url }).focus("mini/w7:p1")).rejects.toThrow(/502: no SSH master for mini/);

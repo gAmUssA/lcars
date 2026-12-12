@@ -214,12 +214,14 @@ impl ActionRelay {
     }
 
     /// Switch the session's UI to `workspace`: Herdr's workspace, or the Rex
-    /// session shown in Rex.app.
-    pub async fn focus_workspace(&self, workspace: &Workspace) -> Result<()> {
+    /// session shown in Rex.app. Returns true when Ops already put it on
+    /// screen (Rex), so the plugin must not raise another terminal over it.
+    pub async fn focus_workspace(&self, workspace: &Workspace) -> Result<bool> {
         let transport = match self.backend(&workspace.session)? {
             Backend::Rex(rex) => {
                 rex.cli.focus(&workspace.workspace_id, None, None).await?;
-                return raise_app().await;
+                raise_app().await?;
+                return Ok(true);
             }
             Backend::Herdr(transport) => transport,
         };
@@ -233,7 +235,7 @@ impl ActionRelay {
         )
         .await?
         {
-            ResponseResult::Ok {} | ResponseResult::WorkspaceInfo { .. } => Ok(()),
+            ResponseResult::Ok {} | ResponseResult::WorkspaceInfo { .. } => Ok(false),
             other => bail!("workspace.focus on {} returned {other:?}", workspace.id),
         }
     }

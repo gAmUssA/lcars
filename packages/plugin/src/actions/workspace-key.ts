@@ -1,8 +1,9 @@
 // Workspace Key: one Herdr workspace per key, within the session filter when
 // one is set. Colour is Herdr's roll-up of the agents inside, the label is
 // the workspace name, the subtitle counts agents, the corner names the
-// session. Press switches Herdr to the workspace, raises iTerm2 and narrows
-// the agent keys to it; pressing the narrowed workspace again widens them.
+// session. Press switches Herdr to the workspace and raises iTerm2 (or shows
+// the Rex session in Rex.app) and narrows the agent keys to it; pressing the
+// narrowed workspace again widens them.
 import streamDeck, {
   SingletonAction,
   type DidReceiveSettingsEvent,
@@ -61,8 +62,9 @@ export class WorkspaceKeyAction extends SingletonAction<WorkspaceSettings> {
     if (!workspace) return;
     this.store.toggleWorkspaceFilter(workspace.id);
     try {
-      await this.ops.focusWorkspace(workspace.id);
-      await this.terminal.activate();
+      // Rex: Ops already showed the Rex session in Rex.app; raising iTerm2
+      // would cover it.
+      if (!(await this.ops.focusWorkspace(workspace.id))) await this.terminal.activate();
     } catch (e) {
       streamDeck.logger.error(`focus workspace ${workspace.id} failed: ${String(e)}`);
       await ev.action.showAlert();

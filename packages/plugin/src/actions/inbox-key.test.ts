@@ -33,7 +33,7 @@ test("a press acts on the pane shown at key down, even if the deck reorders duri
   store.setView({ workspaces: [], sessions: [], panes: [mk("mini/w7:p1", "blocked", 1), mk("studio/w1:p1", "idle", 2)] });
   const sent: [string, string[]][] = [];
   let now = 1000;
-  const ops = { focus: async () => false, scroll: async () => 0, prompt: async () => {}, sendKeys: async (id: string, keys: string[]) => { sent.push([id, keys]); }, focusWorkspace: async () => {} };
+  const ops = { focus: async () => false, scroll: async () => 0, prompt: async () => {}, sendKeys: async (id: string, keys: string[]) => { sent.push([id, keys]); }, focusWorkspace: async () => false };
   const action = new InboxKeyAction(store, ops, { activate: async () => {} }, () => now);
   const alerts: string[] = [];
   const ev = (settings: object) => ({ action: { id: "k1", device: { id: "d1" }, showAlert: async () => { alerts.push("alert"); }, showOk: async () => {} }, payload: { settings } }) as never;
@@ -54,7 +54,7 @@ test("a press acts on the pane shown at key down, even if the deck reorders duri
 
 test("conn confirms only blocked panes", async () => {
   const sent: [string, string[]][] = [];
-  const ops = { focus: async () => false, scroll: async () => 0, prompt: async () => {}, sendKeys: async (id: string, keys: string[]) => { sent.push([id, keys]); }, focusWorkspace: async () => {} };
+  const ops = { focus: async () => false, scroll: async () => 0, prompt: async () => {}, sendKeys: async (id: string, keys: string[]) => { sent.push([id, keys]); }, focusWorkspace: async () => false };
   const action = new InboxKeyAction(createFleetStore(), ops, { activate: async () => {} });
   const feedback: string[] = [];
   const ui = { showAlert: async () => { feedback.push("alert"); }, showOk: async () => { feedback.push("ok"); } };
@@ -72,7 +72,7 @@ test("a short tap raises the terminal only when Ops did not reveal the pane", as
   const ev = { action: { id: "k1", device: { id: "d1" }, showAlert: async () => {}, showOk: async () => {} }, payload: { settings: { slotIndex: "0" } } } as never;
   for (const revealed of [true, false]) {
     let raised = 0;
-    const ops = { focus: async () => revealed, scroll: async () => 0, prompt: async () => {}, sendKeys: async () => {}, focusWorkspace: async () => {} };
+    const ops = { focus: async () => revealed, scroll: async () => 0, prompt: async () => {}, sendKeys: async () => {}, focusWorkspace: async () => false };
     const action = new InboxKeyAction(store, ops, { activate: async () => { raised++; } }, () => 0);
     action.onKeyDown(ev);
     await action.onKeyUp(ev);

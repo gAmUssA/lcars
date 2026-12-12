@@ -59,7 +59,7 @@ test("a press focuses the workspace and narrows the agent keys to it; a second p
     workspaces: [ws("studio/w1", 1, "dotfiles", "idle"), ws("studio/w4", 2, "railway", "idle")],
   });
   const focused: string[] = [];
-  const ops = { focus: async () => false, scroll: async () => 0, prompt: async () => {}, sendKeys: async () => {}, focusWorkspace: async (id: string) => { focused.push(id); } };
+  const ops = { focus: async () => false, scroll: async () => 0, prompt: async () => {}, sendKeys: async () => {}, focusWorkspace: async (id: string) => { focused.push(id); return false; } };
   const action = new WorkspaceKeyAction(store, ops, { activate: async () => {} });
   const ev = { action: { id: "w", showAlert: async () => {} }, payload: { settings: { slotIndex: "1" } } } as never;
   await action.onKeyDown(ev);
@@ -68,6 +68,20 @@ test("a press focuses the workspace and narrows the agent keys to it; a second p
   await action.onKeyDown(ev);
   expect(store.getState().ui.workspaceFilter).toBeNull();
   expect(store.getState().keys).toHaveLength(2);
+});
+
+test("a tap raises the terminal only when Ops did not already show the workspace", async () => {
+  const store = createFleetStore();
+  store.setView({ sessions: [], panes: [s("rex/session:a:p1", "session:a")], workspaces: [ws("rex/session:a", 1, "antislop", "idle")] });
+  const ev = { action: { id: "w", showAlert: async () => {} }, payload: { settings: { slotIndex: "0" } } } as never;
+  // true: a Rex session Ops showed in Rex.app; false: a Herdr workspace.
+  for (const revealed of [true, false]) {
+    let raised = 0;
+    const ops = { focus: async () => false, scroll: async () => 0, prompt: async () => {}, sendKeys: async () => {}, focusWorkspace: async () => revealed };
+    const action = new WorkspaceKeyAction(store, ops, { activate: async () => { raised++; } });
+    await action.onKeyDown(ev);
+    expect(raised).toBe(revealed ? 0 : 1);
+  }
 });
 
 test("the narrowed workspace wears the filter ring", () => {

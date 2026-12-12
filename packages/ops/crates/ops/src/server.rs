@@ -221,8 +221,9 @@ pub struct ActionResponse {
     /// `scroll`: the offset from bottom that was applied.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offset_from_bottom: Option<u64>,
-    /// `focus`: whether Ops revealed the iTerm session showing the pane. When
-    /// false the caller raises the terminal app itself.
+    /// `focus` and `focus_workspace`: whether Ops already put the pane or
+    /// workspace on screen (an iTerm session, or Rex.app). When false the
+    /// caller raises the terminal app itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revealed: Option<bool>,
 }
@@ -386,7 +387,7 @@ async fn focus_workspace(state: &AppState, id: &str) -> (StatusCode, Json<Action
         }
     }
     match state.relay.focus_workspace(&workspace).await {
-        Ok(()) => {
+        Ok(revealed) => {
             info!(workspace = %workspace.id, "workspace focused");
             (
                 StatusCode::OK,
@@ -394,7 +395,7 @@ async fn focus_workspace(state: &AppState, id: &str) -> (StatusCode, Json<Action
                     ok: true,
                     error: None,
                     offset_from_bottom: None,
-                    revealed: None,
+                    revealed: Some(revealed),
                 }),
             )
         }
@@ -908,6 +909,8 @@ mod tests {
         )
         .await;
         assert_eq!(status, 200, "{json}");
+        // Herdr only switches its own UI: the plugin still raises the terminal.
+        assert_eq!(json["revealed"], false);
         let req = h.herdr_requests.recv().await.unwrap();
         assert_eq!(req["method"], "workspace.focus");
         assert_eq!(req["params"]["workspace_id"], "w7");
