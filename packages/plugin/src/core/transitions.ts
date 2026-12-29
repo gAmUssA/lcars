@@ -19,3 +19,11 @@ export function detectFlips(prev: Pane[], next: Pane[]): Flip[] {
   }
   return flips;
 }
+
+/**
+ * Ops's banner already sounds for this flip, so the bell must not. Ops raises
+ * no banner for a turn that ends `idle` (watched), so the bell keeps those.
+ */
+export function bannerRings(flip: Flip, bannerSound: boolean): boolean {
+  return bannerSound && (flip.pane.state === "blocked" || flip.pane.state === "done");
+}

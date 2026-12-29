@@ -21,6 +21,8 @@ listen = "127.0.0.1:7677"
 enabled = false
 # alerter = "/opt/homebrew/bin/alerter"
 # icon = "~/Pictures/lcars.png"
+# The banner plays the sound and the deck's bell skips that event. Set false to
+# keep banners silent and let the deck's bell ring instead.
 # sound = true
 
 # A session on this machine: connect straight to its socket. `name` is the

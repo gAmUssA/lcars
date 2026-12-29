@@ -58,7 +58,13 @@ export type Workspace = {
 /** `FleetView` shape this plugin reads; Ops's `API_VERSION`. */
 export const API_VERSION = 2;
 
-export type FleetView = { sessions: SessionStatus[]; panes: Pane[]; workspaces: Workspace[] };
+export type FleetView = {
+  sessions: SessionStatus[];
+  panes: Pane[];
+  workspaces: Workspace[];
+  /** Ops's desktop banners play a sound; absent from an older Ops. */
+  banner_sound?: boolean;
+};
 
 const STATES: ReadonlySet<string> = new Set(["working", "blocked", "done", "idle", "unknown"]);
 
@@ -135,5 +141,5 @@ export function parseFleetView(text: string): FleetView {
       state: typeof w.state === "string" && STATES.has(w.state) ? (w.state as AgentState) : "unknown",
     };
   });
-  return { sessions, panes, workspaces };
+  return { sessions, panes, workspaces, banner_sound: raw.banner_sound === true };
 }

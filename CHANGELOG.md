@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- One sound per event when Ops banners are on. The banner plays it and the deck's bell skips blocked and done agents; `[banners] sound = false` gives the sound back to the bell. The fleet view carries `banner_sound` for this (still api 2).
+
 ## 0.1.3 — 2026-12-29
 
 - Dependencies: ws 8.23.4 and @elgato/streamdeck 3.0.9 fix memory-exhaustion advisories in the plugin. Also tokio 1.54.2, serde 1.0.230, serde_json 1.0.157, tracing 0.1.45, tracing-subscriber 0.3.24, rollup 4.66.0.

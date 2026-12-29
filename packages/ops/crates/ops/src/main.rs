@@ -118,7 +118,10 @@ async fn run(config_path: PathBuf) -> Result<()> {
             .map(|(s, machine)| (s.name.as_str(), machine.as_deref(), s.source)),
         now_ms(),
     );
-    let (view_tx, view_rx) = watch::channel(Arc::new(FleetView::from_fleet(&fleet)));
+    let banner_sound = config.banners.rings();
+    let (view_tx, view_rx) = watch::channel(Arc::new(
+        FleetView::from_fleet(&fleet).with_banner_sound(banner_sound),
+    ));
     let (updates, _) = broadcast::channel(server::UPDATE_BUFFER);
     let (event_tx, mut event_rx) = mpsc::channel::<(String, SessionEvent)>(256);
 
@@ -188,7 +191,8 @@ async fn run(config_path: PathBuf) -> Result<()> {
                 let Some((session, event)) = next else { bail!("all session clients stopped") };
                 log_event(&session, &event);
                 if fleet.apply(&session, event, now_ms()) {
-                    let view = Arc::new(FleetView::from_fleet(&fleet));
+                    let view =
+                        Arc::new(FleetView::from_fleet(&fleet).with_banner_sound(banner_sound));
                     if let Some(notifier) = &notifier {
                         let flips = baseline.advance(&view);
                         notifier.show(flips, view.sessions.len() > 1);
