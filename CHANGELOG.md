@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Dependencies: ws 8.23.4 and @elgato/streamdeck 3.0.9 fix memory-exhaustion advisories in the plugin. Also tokio 1.54.2, serde 1.0.230, serde_json 1.0.157, tracing 0.1.45, tracing-subscriber 0.3.24, rollup 4.66.0.
+- `SHA256SUMS` in a release names the assets without a folder, so `shasum -a 256 -c SHA256SUMS` works where you downloaded them. It listed `release/<asset>` before and failed on every file.
 - Codex keys show the OpenAI knot, as Rex does, instead of the cloud-shaped Codex mark.
 - A Workspace Key for a Rex session no longer brings iTerm2 up over Rex. Ops showed the Rex session in Rex.app, then the plugin raised iTerm2 on top as it does for Herdr. `focus_workspace` now answers `revealed` like `focus`, and the key raises iTerm2 only when Ops did not show the workspace itself.
 - A remote Rex server's Session Key names the machine without the `-rex` Rex gives its tailnet node: `https://mini-rex.<tailnet>.ts.net` shows `MINI`, not `MINI-R`. A `rex hosts` label still shows as given.
