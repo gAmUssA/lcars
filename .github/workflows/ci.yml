@@ -29,8 +29,8 @@ jobs:
         working-directory: packages/ops
         run: |
           cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
-          cargo test
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
@@ -47,25 +47,26 @@ jobs:
   package:
     name: Package (macOS)
     runs-on: macos-latest
-    needs: test
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: packages/ops
-      - name: Shell harnesses (plutil is macOS-only)
-        run: scripts/run-tests.sh
-      - name: Ops release binary
-        working-directory: packages/ops
-        run: |
-          cargo build --release
-          ./target/release/ops --help | head -1
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: packages/plugin/package-lock.json
+      - name: Shell harnesses (plutil is macOS-only)
+        run: |
+          scripts/check-versions.sh
+          scripts/run-tests.sh
+      - name: Ops release binary
+        working-directory: packages/ops
+        run: |
+          cargo build --release --locked
+          ./target/release/ops --help
       - name: Plugin bundle and .streamDeckPlugin
         working-directory: packages/plugin
         run: |
