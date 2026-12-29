@@ -55,6 +55,11 @@ test("workspaces parse when present and default to empty when absent", () => {
   expect(() => parseFleetView(JSON.stringify({ api: 2, sessions: [], panes: [], workspaces: [{ id: "x" }] }))).toThrow(/workspaces\[0\]/);
 });
 
+test("banner_sound is off unless Ops says true", () => {
+  const read = (extra: object) => parseFleetView(JSON.stringify({ api: 2, sessions: [], panes: [], ...extra })).banner_sound;
+  expect([read({}), read({ banner_sound: false }), read({ banner_sound: "yes" }), read({ banner_sound: true })]).toEqual([false, false, false, true]);
+});
+
 test("rejects shapes that are not a FleetView", () => {
   expect(() => parseFleetView("{}")).toThrow(/FleetView/);
   expect(() => parseFleetView("[]")).toThrow(/FleetView/);

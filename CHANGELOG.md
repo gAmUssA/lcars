@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Deck layouts from a file. `make deck-export` writes the LCARS keys of every deck to `~/.config/ops/decks.json`, `make deck-diff` shows what differs, and `make deck` applies the file with a backup. Your own pages and other plugins' keys are never touched.
+- One sound per event when Ops banners are on. The banner plays it and the deck's bell skips blocked and done agents; `[banners] sound = false` gives the sound back to the bell. The fleet view carries `banner_sound` for this (still api 2).
 
 ## 0.1.3 — 2026-12-29
 

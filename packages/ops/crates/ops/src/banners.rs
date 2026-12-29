@@ -353,6 +353,7 @@ mod tests {
             sessions,
             panes,
             workspaces: vec![],
+            banner_sound: false,
         }
     }
 

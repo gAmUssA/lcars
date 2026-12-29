@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { detectFlips } from "./transitions";
+import { bannerRings, detectFlips } from "./transitions";
 import type { Pane } from "../ops/types";
 
 function s(id: string, state: Pane["state"]): Pane {
@@ -26,4 +26,11 @@ test("a newly seen pane pings only when blocked", () => {
 test("idle to idle and working to working never ping", () => {
   expect(detectFlips([s("h/p1", "idle")], [s("h/p1", "idle")])).toEqual([]);
   expect(detectFlips([s("h/p1", "working")], [s("h/p1", "working")])).toEqual([]);
+});
+
+test("a sounding banner takes blocked and done; the bell keeps watched turns", () => {
+  const prev = [s("h/p1", "working"), s("h/p2", "working"), s("h/p3", "working")];
+  const flips = detectFlips(prev, [s("h/p1", "blocked"), s("h/p2", "done"), s("h/p3", "idle")]);
+  expect(flips.map((f) => bannerRings(f, true))).toEqual([true, true, false]);
+  expect(flips.map((f) => bannerRings(f, false))).toEqual([false, false, false]);
 });

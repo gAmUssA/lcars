@@ -11,6 +11,7 @@ import { SessionKeyAction } from "./actions/session-key";
 import { createOsa } from "./os/iterm";
 import { createFleetStore } from "./core/store";
 import { advance, EMPTY_BASELINE, type Baseline } from "./core/ping-baseline";
+import { bannerRings } from "./core/transitions";
 import { createBell } from "./os/bell";
 import { createOpsActions, type OpsActions } from "./ops/actions";
 import { createOpsClient, DEFAULT_OPS_URL, type OpsClient } from "./ops/client";
@@ -77,7 +78,7 @@ store.subscribe((state) => {
   for (const flip of flips) {
     streamDeck.logger.info(`ping: ${flip.pane.id} ${flip.kind}`);
     inbox.flash(flip.pane.id);
-    bell.play(flip.kind);
+    if (!bannerRings(flip, state.view?.banner_sound === true)) bell.play(flip.kind);
   }
 });
 
