@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 — 2026-12-29
 
 - `SHA256SUMS` in a release names the assets without a folder, so `shasum -a 256 -c SHA256SUMS` works where you downloaded them. It listed `release/<asset>` before and failed on every file.
 - Codex keys show the OpenAI knot, as Rex does, instead of the cloud-shaped Codex mark.
