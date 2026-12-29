@@ -1,73 +1,90 @@
 #!/usr/bin/env bash
-# Harness for scripts/install.sh: installs into a temp home with a fake
-# binary, checks every artifact, checks idempotency, and proves launchctl is
-# never invoked. Aggregate reporter: each check is independent, so -e is off.
-set -uo pipefail
+# Exercise both checkout and release layouts in disposable homes.
+set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL="$HERE/../install.sh"
+plist="Library/LaunchAgents/io.gamov.lcars.ops.plist"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
 failures=0
-check() { # check <description> <command...>
-  local desc="$1"; shift
+
+check() {
+  local desc="$1"
+  shift
   if "$@"; then echo "ok   $desc"; else echo "FAIL $desc" >&2; failures=$((failures + 1)); fi
 }
 
-tmp="$(mktemp -d)"
-# shellcheck disable=SC2329 # invoked through the EXIT trap below
-cleanup() { rm -rf "$tmp"; return 0; }
-trap cleanup EXIT
+run_installer() {
+  rc=0
+  out="$(bash "$@" 2>&1)" || rc=$?
+}
 
-# Fake ops binary: prints a config on --print-default-config, like the real one.
-mkdir -p "$tmp/src" "$tmp/shim"
-cat > "$tmp/src/ops" <<'EOF'
+excludes() { [[ "$1" != *"$2"* ]]; }
+
+export HOME="$tmp/default"
+mkdir -p "$HOME" "$tmp/shim" "$tmp/release"
+binary="$tmp/ops"
+cat > "$binary" <<'EOF'
 #!/bin/sh
-[ "$1" = "--print-default-config" ] && echo 'listen = "127.0.0.1:7677"'
-exit 0
+[ "$1" = "--print-default-config" ] || exit 1
+printf '[[sessions]]\nname = "local"\nsource = "rex"\n'
 EOF
-chmod +x "$tmp/src/ops"
-# launchctl shim that fails loudly: the installer must never load anything.
-printf '#!/bin/sh\necho "launchctl must not run" >&2\nexit 99\n' > "$tmp/shim/launchctl"
-chmod +x "$tmp/shim/launchctl"
+# Record every attempted launch, even if the installer discards the error.
+export LAUNCH_MARKER="$tmp/launched"
+cat > "$tmp/shim/launchctl" <<'EOF'
+#!/bin/sh
+touch "$LAUNCH_MARKER"
+exit 99
+EOF
+chmod +x "$binary" "$tmp/shim/launchctl"
+export PATH="$tmp/shim:$PATH"
 
-home="$tmp/home"
-xattr -w com.apple.quarantine "0083;00000000;Safari;" "$tmp/src/ops"
-out="$(umask 002; PATH="$tmp/shim:$PATH" bash "$INSTALL" --home "$home" --binary "$tmp/src/ops" 2>&1)"
-rc=$?
+home="$tmp/test home"
+xattr -w com.apple.quarantine "0083;00000000;Safari;" "$binary"
+previous_umask=$(umask)
+umask 002
+run_installer "$INSTALL" --home "$home" --binary "$binary"
+umask "$previous_umask"
 check "installer exits 0" test "$rc" -eq 0
 check "binary installed" test -x "$home/.local/bin/ops"
-check "config written" grep -q 'listen = "127.0.0.1:7677"' "$home/.config/ops/ops.toml"
-check "plist rendered with the home path" grep -q "$home/.local/bin/ops" "$home/Library/LaunchAgents/io.gamov.lcars.ops.plist"
-check "plist has no placeholder left" bash -c "! grep -q __HOME__ '$home/Library/LaunchAgents/io.gamov.lcars.ops.plist'"
-
-# A release layout: the template next to the script, named on the command line.
-rel="$tmp/release"; mkdir -p "$rel"
-cp "$HERE/../../packages/ops/launchd/io.gamov.lcars.ops.plist.template" "$rel/"
-rel_home="$tmp/home-release"
-check "explicit --plist-template renders the plist" bash -c "PATH='$tmp/shim:$PATH' bash '$INSTALL' --home '$rel_home' --binary '$tmp/src/ops' --plist-template '$rel/io.gamov.lcars.ops.plist.template' >/dev/null 2>&1 && grep -q '$rel_home/.local/bin/ops' '$rel_home/Library/LaunchAgents/io.gamov.lcars.ops.plist'"
-check "missing template fails with a hint" bash -c "PATH='$tmp/shim:$PATH' bash '$INSTALL' --home '$tmp/home-missing' --binary '$tmp/src/ops' --plist-template '$tmp/nope.template' 2>&1 | grep -q -- '--plist-template'"
-check "plist is valid" plutil -lint "$home/Library/LaunchAgents/io.gamov.lcars.ops.plist"
-check "plist is 0644 regardless of umask" test "$(stat -f %Lp "$home/Library/LaunchAgents/io.gamov.lcars.ops.plist")" = "644"
+check "config written" grep -Fq 'name = "local"' "$home/.config/ops/ops.toml"
+check "plist rendered with the home path" grep -Fq "$home/.local/bin/ops" "$home/$plist"
+rendered="$(cat "$home/$plist")"
+check "plist has no placeholder left" excludes "$rendered" __HOME__
+check "plist is valid" plutil -lint "$home/$plist"
+check "plist is 0644 regardless of umask" test "$(stat -f %Lp "$home/$plist")" = 644
 check "log dir exists" test -d "$home/Library/Logs/lcars"
-check "quarantine flag removed from the installed binary" bash -c "! xattr -p com.apple.quarantine '$home/.local/bin/ops' >/dev/null 2>&1"
-check "launchctl was not invoked" bash -c "! grep -q 'launchctl must not run' <<< \"$out\""
-check "output tells how to start" grep -q "launchctl bootstrap" <<< "$out"
+attrs="$(xattr "$home/.local/bin/ops")"
+check "quarantine flag removed from the installed binary" excludes "$attrs" com.apple.quarantine
+check "output tells how to start" grep -Fq 'launchctl bootstrap' <<< "$out"
 
-# Second run keeps the edited config.
 echo '# edited' >> "$home/.config/ops/ops.toml"
-out2="$(bash "$INSTALL" --home "$home" --binary "$tmp/src/ops" 2>&1)"
-check "second run exits 0" test $? -eq 0
-check "existing config kept" grep -q '# edited' "$home/.config/ops/ops.toml"
-check "second run reports kept config" grep -q "kept existing" <<< "$out2"
+run_installer "$INSTALL" --home "$home" --binary "$binary"
+check "second run exits 0" test "$rc" -eq 0
+check "existing config kept" grep -Fq '# edited' "$home/.config/ops/ops.toml"
+check "second run reports kept config" grep -Fq 'kept existing' <<< "$out"
 
-# --no-plist skips the agent; missing binary is a clear failure.
-home2="$tmp/home2"
-bash "$INSTALL" --home "$home2" --binary "$tmp/src/ops" --no-plist >/dev/null 2>&1
-check "no-plist leaves no plist" test ! -e "$home2/Library/LaunchAgents/io.gamov.lcars.ops.plist"
-err="$(bash "$INSTALL" --home "$tmp/home3" --binary "$tmp/missing" 2>&1)"
-rc=$?
+# A release download has no source tree. Give the override a distinct value.
+rel="$tmp/release"
+template=io.gamov.lcars.ops.plist.template
+cp "$INSTALL" "$HERE/../../packages/ops/launchd/$template" "$rel/"
+bash "$rel/install.sh" --home "$tmp/adjacent" --binary "$binary" >/dev/null
+check "release uses adjacent template" grep -Fq "$tmp/adjacent/.local/bin/ops" "$tmp/adjacent/$plist"
+sed 's/ops=info/ops=debug/' "$rel/$template" > "$tmp/custom.template"
+bash "$rel/install.sh" --home "$tmp/custom" --binary "$binary" --plist-template "$tmp/custom.template" >/dev/null
+check "explicit template overrides adjacent template" grep -Fq 'ops=debug' "$tmp/custom/$plist"
+check "custom plist contains the home path" grep -Fq "$tmp/custom/.local/bin/ops" "$tmp/custom/$plist"
+run_installer "$INSTALL" --home "$tmp/missing" --binary "$binary" --plist-template "$tmp/no.template"
+check "missing template exits 1" test "$rc" -eq 1
+check "missing template names the option" grep -Fq -- '--plist-template' <<< "$out"
+
+bash "$INSTALL" --home "$tmp/no-plist" --binary "$binary" --no-plist >/dev/null
+check "no-plist still installs the binary" test -x "$tmp/no-plist/.local/bin/ops"
+check "no-plist leaves no plist" test ! -e "$tmp/no-plist/$plist"
+run_installer "$INSTALL" --home "$tmp/no-ops" --binary "$tmp/absent"
 check "missing binary exits 1" test "$rc" -eq 1
-check "missing binary names the build command" grep -q "cargo build --release" <<< "$err"
+check "missing binary names the build command" grep -Fq 'cargo build --release' <<< "$out"
+check "launchctl was not invoked" test ! -e "$LAUNCH_MARKER"
 
-if [ "$failures" -eq 0 ]; then echo "all install checks passed"; exit 0; fi
-echo "$failures install check(s) failed" >&2
-exit 1
+[ "$failures" -eq 0 ]

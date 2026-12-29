@@ -1,35 +1,26 @@
-import { afterEach, expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
+import { once } from "node:events";
 import http from "node:http";
 import { createOpsActions } from "./actions";
 
 type Seen = { method: string | undefined; url: string | undefined; body: string };
 
-let server: http.Server | null = null;
-
-afterEach(async () => {
-  if (server) {
-    await new Promise<void>((resolve) => server!.close(() => resolve()));
-    server = null;
-  }
-});
-
-function serve(status: number, reply: string): Promise<{ url: string; seen: Seen[] }> {
+async function serve(status: number, reply: string) {
   const seen: Seen[] = [];
-  return new Promise((resolve) => {
-    server = http.createServer((req, res) => {
-      let body = "";
-      req.on("data", (c: Buffer) => (body += c.toString()));
-      req.on("end", () => {
-        seen.push({ method: req.method, url: req.url, body });
-        res.writeHead(status, { "content-type": "application/json" });
-        res.end(reply);
-      });
-    });
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server!.address() as { port: number };
-      resolve({ url: `http://127.0.0.1:${port}`, seen });
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c: Buffer) => (body += c.toString()));
+    req.on("end", () => {
+      seen.push({ method: req.method, url: req.url, body });
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(reply);
     });
   });
+  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as { port: number };
+  return { url: `http://127.0.0.1:${port}`, seen };
 }
 
 test("focus posts the pane id to /actions", async () => {
@@ -49,6 +40,7 @@ test("focus reports whether Ops revealed the iTerm session", async () => {
 test("focusWorkspace reports whether Ops already showed the workspace", async () => {
   const shown = await serve(200, '{"ok":true,"revealed":true}');
   expect(await createOpsActions({ url: shown.url }).focusWorkspace("rex/session:a")).toBe(true);
+  expect(JSON.parse(shown.seen[0].body)).toEqual({ action: "focus_workspace", workspace: "rex/session:a" });
   const herdr = await serve(200, '{"ok":true,"revealed":false}');
   expect(await createOpsActions({ url: herdr.url }).focusWorkspace("studio/w1")).toBe(false);
 });

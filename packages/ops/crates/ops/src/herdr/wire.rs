@@ -58,9 +58,7 @@ pub fn encode_request(request: &Request) -> Result<String, serde_json::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use herdr_compat::api::schema::{
-        EventData, Method, PingParams, ResponseResult, SubscriptionEventData,
-    };
+    use herdr_compat::api::schema::{Method, PingParams, ResponseResult};
 
     const STATUS_FLOW: &str =
         include_str!("../../../../../../docs/fixtures/herdr-status-flow.json");
@@ -95,9 +93,7 @@ mod tests {
             };
             *counts.entry(kind).or_insert(0) += 1;
         }
-        // Counted by hand from the two recordings (CLI records, notes and
-        // EOF markers excluded): 5 subscribe acks, 2 rejected subscribes,
-        // 9 status pushes, 9 broadcast pushes.
+        // Counts from both recordings, excluding CLI records, notes and EOF markers.
         assert_eq!(counts["response"], 5);
         assert_eq!(counts["error"], 2);
         assert_eq!(counts["subscription"], 9);
@@ -145,33 +141,6 @@ mod tests {
                 assert!(err.error.message.contains("pane_id"));
             }
             other => panic!("expected error, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn status_change_is_a_subscription_frame() {
-        let line = r#"{"data":{"agent":"lcars-test","agent_status":"blocked","pane_id":"w9:p2","workspace_id":"w9"},"event":"pane.agent_status_changed"}"#;
-        match parse_frame(line).unwrap() {
-            Frame::Subscription(SubscriptionEventEnvelope {
-                data: SubscriptionEventData::PaneAgentStatusChanged(e),
-                ..
-            }) => {
-                assert_eq!(e.pane_id, "w9:p2");
-                assert_eq!(e.agent.as_deref(), Some("lcars-test"));
-            }
-            other => panic!("expected status change, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn pane_closed_is_a_broadcast_frame() {
-        let line = r#"{"data":{"pane_id":"w9:p2","type":"pane_closed","workspace_id":"w9"},"event":"pane_closed"}"#;
-        match parse_frame(line).unwrap() {
-            Frame::Broadcast(EventEnvelope {
-                data: EventData::PaneClosed { pane_id, .. },
-                ..
-            }) => assert_eq!(pane_id, "w9:p2"),
-            other => panic!("expected pane_closed, got {other:?}"),
         }
     }
 

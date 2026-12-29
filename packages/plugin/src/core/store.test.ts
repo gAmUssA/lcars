@@ -1,24 +1,17 @@
 import { expect, test } from "vitest";
+import { pane } from "../test/pane";
 import { createFleetStore, keyedPanes } from "./store";
-import type { FleetView, Pane } from "../ops/types";
-
-function pane(id: string, agent: string | null, over: Partial<Pane> = {}): Pane {
-  const [session, pane_id] = id.split("/");
-  return {
-    id, session, workspace_id: "w1", tab_id: "w1:t1", pane_id, agent, name: null, state: "idle",
-    title: null, cwd: null, model: null, summary: null, pending_prompt: null, focused: false, seq: 0, updated_at_ms: 0, ...over,
-  };
-}
+import type { FleetView } from "../ops/types";
 
 const online = { source: "herdr" as const, machine: null, local: false, connected: true, version: null, protocol: null, error: null, updated_at_ms: 0 };
 const view: FleetView = {
   workspaces: [],
   sessions: [{ name: "studio", ...online }, { name: "mini", ...online }],
   panes: [
-    pane("mini/w7:p1", "claude", { state: "blocked", updated_at_ms: 5 }),
-    pane("studio/w4:p3", null),
-    pane("studio/w1:p1", "codex", { focused: true }),
-    pane("studio/w1:p2", "claude", { state: "blocked", updated_at_ms: 1 }),
+    pane("mini/w7:p1", { state: "blocked", updated_at_ms: 5 }),
+    pane("studio/w4:p3", { agent: null }),
+    pane("studio/w1:p1", { agent: "codex", focused: true }),
+    pane("studio/w1:p2", { state: "blocked", updated_at_ms: 1 }),
   ],
 };
 
@@ -76,7 +69,7 @@ test("paging moves through keys and resets", () => {
   const many: FleetView = {
     workspaces: [],
     sessions: [],
-    panes: Array.from({ length: 11 }, (_, i) => pane(`h/p${i}`, "claude")),
+    panes: Array.from({ length: 11 }, (_, i) => pane(`h/p${i}`)),
   };
   store.setView(many);
   expect(store.paneAt(0)?.pane_id).toBe("p0");
@@ -95,7 +88,7 @@ test("paging moves through keys and resets", () => {
 
 test("a 7-key paged page shows every agent: the 8th lands on page 2", () => {
   const store = createFleetStore();
-  store.setView({ workspaces: [], sessions: [], panes: Array.from({ length: 11 }, (_, i) => pane(`h/p${i}`, "claude")) });
+  store.setView({ workspaces: [], sessions: [], panes: Array.from({ length: 11 }, (_, i) => pane(`h/p${i}`)) });
   store.setPageSize(7);
   expect(store.pageSize()).toBe(7);
   expect(store.paneAt(6)?.pane_id).toBe("p6");
@@ -110,9 +103,9 @@ test("a 7-key paged page shows every agent: the 8th lands on page 2", () => {
 test("the wall follows the filter and pages by the deck's wall size", () => {
   const store = createFleetStore();
   const panes = [
-    pane("talk/w4:p1", "claude", { state: "blocked", workspace_id: "w4" }),
-    ...Array.from({ length: 9 }, (_, i) => pane(`studio/w1:p${i}`, "claude")),
-    pane("talk/w1:p1", "codex"),
+    pane("talk/w4:p1", { state: "blocked", workspace_id: "w4" }),
+    ...Array.from({ length: 9 }, (_, i) => pane(`studio/w1:p${i}`)),
+    pane("talk/w1:p1", { agent: "codex" }),
   ];
   const ws = (id: string) => {
     const [session, workspace_id] = id.split("/");
@@ -165,7 +158,7 @@ test("focused pane follows the session Ops marks local, whatever the machine nam
   const marked: FleetView = {
     workspaces: [],
     sessions: [{ ...view.sessions[0], source: "herdr" as const, machine: null, local: true }, view.sessions[1]],
-    panes: [pane("mini/w7:p1", "claude", { focused: true, state: "blocked" }), pane("studio/w1:p1", "codex", { focused: true })],
+    panes: [pane("mini/w7:p1", { focused: true, state: "blocked" }), pane("studio/w1:p1", { agent: "codex", focused: true })],
   };
   store.setView(marked);
   expect(store.focusedPane()?.id).toBe("studio/w1:p1");

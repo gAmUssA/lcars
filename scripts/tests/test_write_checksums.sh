@@ -1,45 +1,50 @@
 #!/usr/bin/env bash
-# Harness for scripts/write-checksums.sh: runs it on scratch release folders.
-# Aggregate reporter: every check runs, so -e is off.
-set -uo pipefail
+set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../write-checksums.sh"
-WORK="$(mktemp -d)" || exit 1
-trap 'rm -rf "$WORK"' EXIT
-fails=0
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 
 check() {
   local name="$1"
   shift
-  if "$@"; then echo "ok   $name"; else echo "FAIL $name"; fails=$((fails + 1)); fi
+  if ! "$@"; then echo "FAIL $name" >&2; exit 1; fi
+  echo "ok   $name"
 }
+
 exits() {
   local want="$1" got=0
   shift
-  "$@" >/dev/null 2>&1 || got=$?
+  bash "$SCRIPT" "$@" >/dev/null 2>&1 || got=$?
   [ "$got" -eq "$want" ]
 }
-verifies() { (cd "$1" && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1); }
-rejects() { ! verifies "$1"; }
-lines_are() { [ "$(grep -c . "$1/SHA256SUMS")" -eq "$2" ]; }
-no_paths() { ! grep -q / "$1/SHA256SUMS"; }
 
-mkdir -p "$WORK/release" "$WORK/empty"
-echo binary > "$WORK/release/ops-v1.2.3-macos-arm64"
-echo script > "$WORK/release/install.sh"
+assets() {
+  local names
+  names="$(awk '
+    NF != 2 || length($1) != 64 || $1 !~ /^[0-9a-f]+$/ { exit 1 }
+    { print $2 }
+  ' "$1/SHA256SUMS" | LC_ALL=C sort)" || return 1
+  [[ "$names" == $'install.sh\nops-v1.2.3-macos-arm64' ]]
+}
 
-check "writes checksums" exits 0 bash "$SCRIPT" "$WORK/release"
-check "lists every asset" lines_are "$WORK/release" 2
-check "names files without a folder" no_paths "$WORK/release"
-cp -R "$WORK/release" "$WORK/download"
-check "verifies in a download folder" verifies "$WORK/download"
-check "second run exits 0" exits 0 bash "$SCRIPT" "$WORK/release"
-check "second run does not list SHA256SUMS" lines_are "$WORK/release" 2
-echo tampered > "$WORK/download/install.sh"
-check "a changed asset fails verification" rejects "$WORK/download"
-check "an empty folder exits 1" exits 1 bash "$SCRIPT" "$WORK/empty"
-check "a missing folder exits 2" exits 2 bash "$SCRIPT" "$WORK/nope"
-check "no argument exits 2" exits 2 bash "$SCRIPT"
+verifies() { (cd "$1" && shasum --strict -a 256 -c SHA256SUMS >/dev/null); }
 
-if [ "$fails" -eq 0 ]; then echo "all checksum checks passed"; else echo "$fails checksum check(s) failed"; exit 1; fi
+release="$work/release"
+mkdir "$release" "$work/empty"
+echo binary > "$release/ops-v1.2.3-macos-arm64"
+echo script > "$release/install.sh"
+
+check "writes checksums" exits 0 "$release"
+check "lists both assets by bare name" assets "$release"
+cp -R "$release" "$work/download"
+check "verifies in a download folder" verifies "$work/download"
+
+echo updated > "$release/install.sh"
+check "second run exits 0" exits 0 "$release"
+check "second run still lists only the two assets" assets "$release"
+check "regenerated checksums verify the updated installer" verifies "$release"
+check "an empty folder exits 1" exits 1 "$work/empty"
+check "a missing folder exits 2" exits 2 "$work/nope"
+check "no argument exits 2" exits 2

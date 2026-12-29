@@ -61,8 +61,10 @@ test("banner_sound is off unless Ops says true", () => {
 });
 
 test("rejects shapes that are not a FleetView", () => {
-  expect(() => parseFleetView("{}")).toThrow(/FleetView/);
-  expect(() => parseFleetView("[]")).toThrow(/FleetView/);
+  for (const partial of [{ api: 2, sessions: [] }, { api: 2, panes: [] }]) {
+    expect(() => parseFleetView(JSON.stringify(partial))).toThrow(/expected sessions\[\] and panes\[\]/);
+  }
+  expect(() => parseFleetView("[]")).toThrow(/expected an object/);
   expect(() => parseFleetView(JSON.stringify({ api: 2, sessions: [{}], panes: [] }))).toThrow(/sessions\[0\]/);
   expect(() => parseFleetView(JSON.stringify({ api: 2, sessions: [], panes: [{ id: "x" }] }))).toThrow(/panes\[0\]/);
   expect(() => parseFleetView("not json")).toThrow();

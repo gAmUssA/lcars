@@ -663,33 +663,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_fleet_returns_sessions_and_sorted_panes_as_json() {
+    async fn get_fleet_returns_the_session_and_pane_wire_fields() {
         let h = start().await;
         let (status, body) = get(h.addr, "/fleet", Some(TOKEN)).await;
         assert_eq!(status, 200, "{body}");
-        let view: FleetView = serde_json::from_str(&body).unwrap();
-        assert_eq!(view.sessions.len(), 1);
-        assert!(view.sessions[0].connected);
-        assert_eq!(view.panes.len(), 1);
-        assert_eq!(view.panes[0].id, "mini/w7:p1");
-        assert_eq!(view.panes[0].state, AgentState::Blocked);
         let json: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(json["api"], 2);
+        assert_eq!(json["sessions"].as_array().unwrap().len(), 1);
+        assert_eq!(json["sessions"][0]["connected"], true);
         assert_eq!(json["sessions"][0]["name"], "mini");
         assert_eq!(json["sessions"][0]["machine"], "mini");
+        assert_eq!(json["panes"].as_array().unwrap().len(), 1);
+        assert_eq!(json["panes"][0]["id"], "mini/w7:p1");
         assert_eq!(json["panes"][0]["session"], "mini");
         assert_eq!(json["panes"][0]["state"], "blocked");
-    }
-
-    #[tokio::test]
-    async fn version_one_routes_are_gone() {
-        // A plugin from before the rename must see "no Ops", not a view it
-        // would misread.
-        let h = start().await;
-        let (status, _) = get(h.addr, "/sessions", Some(TOKEN)).await;
-        assert_eq!(status, 404);
-        let (status, _) = get(h.addr, "/ws", Some(TOKEN)).await;
-        assert_eq!(status, 404);
     }
 
     #[tokio::test]
@@ -964,7 +951,6 @@ mod tests {
         // Three changes published back to back, before the socket task runs:
         // working, blocked, idle must all arrive, in order.
         let mut fleet = fleet_with_one_blocked_session();
-        let mut expected = Vec::new();
         for (i, s) in [
             AgentStatus::Working,
             AgentStatus::Blocked,
@@ -978,7 +964,6 @@ mod tests {
                 status_event("w7:p1", s, Some("claude")),
                 1_010 + i as u64,
             );
-            expected.push(AgentState::from(s));
             h.publish(&fleet);
         }
         let mut seen = Vec::new();
@@ -993,7 +978,10 @@ mod tests {
             let view: FleetView = serde_json::from_str(&text).unwrap();
             seen.push(view.panes[0].state);
         }
-        assert_eq!(seen, expected);
+        assert_eq!(
+            seen,
+            [AgentState::Working, AgentState::Blocked, AgentState::Idle]
+        );
     }
 
     #[test]

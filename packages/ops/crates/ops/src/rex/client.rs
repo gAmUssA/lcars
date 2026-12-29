@@ -205,28 +205,44 @@ mod tests {
 
     const SNAPSHOT: &str = include_str!("../../../../../../docs/fixtures/rex-snapshot-probe.json");
 
-    /// A stand-in `rex` that answers from files: the version, the session
-    /// list, the snapshot fixture, and an event stream that ends.
-    fn fake_rex(test: &str, events: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("ops-fake-rex-client-{}-{test}", std::process::id()));
+    /// The test writes events to the pipe and closes it to signal EOF.
+    fn fake_rex(session: &str) -> (PathBuf, std::fs::File) {
+        let dir = std::env::temp_dir().join(format!("ops-fake-rex-client-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let snapshot: serde_json::Value = serde_json::from_str(SNAPSHOT).unwrap();
-        let session = snapshot["view"]["session_id"].as_str().unwrap();
         std::fs::write(dir.join("snapshot.json"), SNAPSHOT).unwrap();
-        std::fs::write(dir.join("events.jsonl"), events).unwrap();
+        let pipe = dir.join("events");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success());
+        let events = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(pipe)
+            .unwrap();
         std::fs::write(
             dir.join("ls.json"),
             format!(r#"{{"sessions":[{{"session_id":"{session}","label":"lcars-probe"}}]}}"#),
         )
         .unwrap();
         let script = dir.join("rex");
-        crate::rex::install_fake_script(&script, &format!(
-                "#!/bin/sh\nd='{dir}'\ncase \"$2\" in\n  api) printf '%s' '{{\"rex_version\":\"0.1.0-test\"}}' ;;\n  ls) cat \"$d/ls.json\" ;;\n  do) cat \"$d/snapshot.json\" ;;\n  events) cat \"$d/events.jsonl\"; sleep 2 ;;\n  capture) printf 'Proceed?\\n' ;;\n  *) exit 2 ;;\nesac\n",
-                dir = dir.display()
-            ));
-        script
+        crate::rex::install_fake_script(
+            &script,
+            r#"#!/bin/sh
+d=${0%/*}
+case "$2" in
+  api) printf '%s' '{"rex_version":"0.1.0-test"}' ;;
+  ls) cat "$d/ls.json" ;;
+  do) cat "$d/snapshot.json" ;;
+  events) exec cat "$d/events" ;;
+  capture) printf 'Proceed?\n' ;;
+  *) exit 2 ;;
+esac
+"#,
+        );
+        (script, events)
     }
 
     /// Just after the recorded `done` below (2026-11-28 15:30 EST).
@@ -244,7 +260,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connects_publishes_follows_the_stream_and_reports_its_end() {
+    async fn follows_rex_from_first_snapshot_through_deck_focus_and_stream_end() {
+        use std::io::Write;
         let snapshot: serde_json::Value = serde_json::from_str(SNAPSHOT).unwrap();
         let session = snapshot["view"]["session_id"].as_str().unwrap();
         let block = snapshot["blocks"]
@@ -258,30 +275,54 @@ mod tests {
             })
             .map(|(k, _)| k.clone())
             .unwrap();
-        let done = format!(
-            r#"{{"type":"session_event","payload":{{"session_id":"{session}","event":{{"type":"block_event","payload":{{"block_id":"{block}","creator_name":"com.superlogical.terminal","name":"program_status_changed","payload":{{"id":"","record":{{"state":"done","app":"claude-code","effective_app":"claude-code","msg":"Painted","updated_at":"2026-11-28T15:30:00-05:00"}},"reason":"report"}}}}}}}}}}"#
-        );
-        let cli = RexCli::new(fake_rex("stream", &format!("{done}\n")));
+        let done = serde_json::json!({
+            "type": "session_event", "payload": { "session_id": session, "event": {
+                "type": "block_event", "payload": {
+                    "block_id": block, "creator_name": "com.superlogical.terminal",
+                    "name": "program_status_changed", "payload": {
+                        "id": "", "reason": "report", "record": {
+                            "state": "done", "app": "claude-code", "effective_app": "claude-code",
+                            "msg": "Painted", "updated_at": "2026-11-28T15:30:00-05:00"
+                        }
+                    }
+                }
+            }}
+        });
+        let (script, mut stream) = fake_rex(session);
+        let cli = RexCli::new(script.clone());
         let (tx, mut rx) = mpsc::channel(16);
-        let (_seen_tx, seen_rx) = mpsc::unbounded_channel();
+        let (seen_tx, seen_rx) = mpsc::unbounded_channel();
         let mut client = RexClient::new("rex".into(), cli, seen_rx).with_clock(recorded_now);
         let task = tokio::spawn(async move {
             let mut backoff = BACKOFF_START;
             client.connection(&tx, &mut backoff).await
         });
-        let mut seen = Vec::new();
-        while let Some((name, event)) = rx.recv().await {
-            assert_eq!(name, "rex");
-            seen.push(event);
-        }
-        let ended = task.await.unwrap();
-        assert!(
-            matches!(&seen[0], SessionEvent::Connected { version, protocol: None } if version == "0.1.0-test")
-        );
-        assert_eq!(agent_state(&seen[1]), Some(AgentState::Blocked));
-        assert_eq!(agent_state(seen.last().unwrap()), Some(AgentState::Done));
-        let err = format!("{:#}", ended.unwrap_err());
-        assert!(err.contains("event stream closed"), "{err}");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut next = async || {
+                let (name, event) = rx.recv().await.unwrap();
+                assert_eq!(name, "rex");
+                event
+            };
+            assert_eq!(
+                next().await,
+                SessionEvent::Connected {
+                    version: "0.1.0-test".into(),
+                    protocol: None,
+                }
+            );
+            assert_eq!(agent_state(&next().await), Some(AgentState::Blocked));
+            writeln!(stream, "{done}").unwrap();
+            assert_eq!(agent_state(&next().await), Some(AgentState::Done));
+            seen_tx.send((session.to_owned(), block)).unwrap();
+            assert_eq!(agent_state(&next().await), Some(AgentState::Idle));
+            drop(stream);
+            let err = format!("{:#}", task.await.unwrap().unwrap_err());
+            assert!(err.contains("event stream closed"), "{err}");
+            assert!(rx.recv().await.is_none(), "unexpected update after idle");
+        })
+        .await
+        .expect("Rex should report snapshot, done, deck focus and EOF");
+        std::fs::remove_dir_all(script.parent().unwrap()).unwrap();
     }
 
     #[tokio::test]
@@ -296,45 +337,5 @@ mod tests {
             SessionEvent::Disconnected { error } => assert!(error.contains("open Rex"), "{error}"),
             other => panic!("expected a disconnect, got {other:?}"),
         }
-    }
-    #[tokio::test]
-    async fn a_deck_focus_reaches_the_client_and_clears_the_done() {
-        let snapshot: serde_json::Value = serde_json::from_str(SNAPSHOT).unwrap();
-        let session = snapshot["view"]["session_id"].as_str().unwrap().to_string();
-        let block = snapshot["blocks"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .find(|(_, v)| {
-                v["program_status"]["records"]
-                    .as_array()
-                    .is_some_and(|r| !r.is_empty())
-            })
-            .map(|(k, _)| k.clone())
-            .unwrap();
-        let done = format!(
-            r#"{{"type":"session_event","payload":{{"session_id":"{session}","event":{{"type":"block_event","payload":{{"block_id":"{block}","creator_name":"com.superlogical.terminal","name":"program_status_changed","payload":{{"id":"","record":{{"state":"done","app":"claude-code","effective_app":"claude-code","msg":"Painted","updated_at":"2026-11-28T15:30:00-05:00"}},"reason":"report"}}}}}}}}}}"#
-        );
-        let cli = RexCli::new(fake_rex("seen", &format!("{done}\n")));
-        let (tx, mut rx) = mpsc::channel(16);
-        let (seen_tx, seen_rx) = mpsc::unbounded_channel();
-        let mut client = RexClient::new("rex".into(), cli, seen_rx).with_clock(recorded_now);
-        let task = tokio::spawn(async move {
-            let mut backoff = BACKOFF_START;
-            client.connection(&tx, &mut backoff).await
-        });
-        let mut states = Vec::new();
-        while let Some((_, event)) = rx.recv().await {
-            let state = agent_state(&event);
-            if state == Some(AgentState::Done) {
-                seen_tx.send((session.clone(), block.clone())).unwrap();
-            }
-            states.extend(state);
-        }
-        let _ = task.await;
-        assert_eq!(
-            states,
-            [AgentState::Blocked, AgentState::Done, AgentState::Idle]
-        );
     }
 }

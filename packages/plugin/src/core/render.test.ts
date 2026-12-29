@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { BADGE_SIZE, LABEL_CHARS_PER_LINE, LABEL_FONT_PX, renderEmptySvg, renderKeySvg, renderOfflineSvg, wrapLabel } from "./render";
+import { renderEmptySvg, renderKeySvg, renderOfflineSvg, wrapLabel } from "./render";
 
 function decode(uri: string): string {
   expect(uri.startsWith("data:image/svg+xml,")).toBe(true);
@@ -29,10 +29,9 @@ test("wraps at word boundaries, splits only over-long words, ellipsises overflow
 test("known agents get a centred logo, unknown agents a two-letter code", () => {
   for (const agent of ["claude", "codex", "grok"]) {
     const svg = decode(renderKeySvg({ ...base, agent }));
-    expect(svg, agent).toContain(`translate(${(144 - BADGE_SIZE) / 2} 10)`);
+    expect(svg, agent).toContain("translate(49 10)");
     expect(svg, agent).not.toMatch(/>[A-Z]{2}</);
   }
-  expect(BADGE_SIZE).toBe(46);
   const other = decode(renderKeySvg({ ...base, agent: "zephyr" }));
   expect(other).toContain(">ZE<");
   for (const agent of ["qwen", "mastracode", "antigravity-cli"]) {
@@ -42,17 +41,16 @@ test("known agents get a centred logo, unknown agents a two-letter code", () => 
   expect(other).toContain('x="72"');
 });
 
-test("codex shows the OpenAI knot, not the cloud-shaped Codex mark", () => {
+test("Codex draws one OpenAI knot", () => {
   const svg = decode(renderKeySvg({ ...base, agent: "codex" }));
-  expect(svg).toContain('d="M9.205 8.658');
-  expect(svg).not.toContain('d="M8.086.457');
+  expect(svg.match(/<path\b[^>]*>/g)).toEqual([expect.stringContaining('d="M9.205 8.658')]);
 });
 
 test("status glyph sits in the top-left corner, title under the logo", () => {
   const svg = decode(renderKeySvg({ ...base, status: "blocked", label: "Computer setup" }));
   expect(svg).toContain('<text x="10" y="26" font-family="sans-serif" font-size="20" fill="#fff" text-anchor="start">▲</text>');
-  expect(svg).toContain('y="84"');
-  expect(svg).toContain('y="106"');
+  expect(svg).toMatch(/y="84"[^>]*>Computer</);
+  expect(svg).toMatch(/y="106"[^>]*>setup</);
 });
 
 test("session tag appears only when given", () => {
@@ -76,11 +74,9 @@ test("empty slot is black and offline key says so", () => {
 });
 
 test("labels are 19px, up to 11 characters per line, never stretched", () => {
-  expect(LABEL_FONT_PX).toBe(19);
-  expect(LABEL_CHARS_PER_LINE).toBe(11);
-  const svg = decode(renderKeySvg({ ...base, label: "Computer setup" }));
+  const svg = decode(renderKeySvg({ ...base, label: "abcdefghijkl" }));
   expect(svg).toContain('font-size="19"');
   expect(svg).not.toContain("textLength");
-  expect(svg).toContain(">Computer<");
-  expect(svg).toContain(">setup<");
+  expect(svg).toContain(">abcdefghijk<");
+  expect(svg).toContain(">l<");
 });

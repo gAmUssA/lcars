@@ -1,21 +1,18 @@
 import { expect, test } from "vitest";
+import { pane } from "../test/pane";
 import manifest from "../../io.gamov.lcars.sdPlugin/manifest.json";
 import { createFleetStore } from "../core/store";
 import { FILTER_COLOR, renderSessionKey } from "../core/render";
 import { SESSION_KEY_UUID, SessionKeyAction, sessionAt, sessionSlot } from "./session-key";
-import type { FleetView, Pane, SessionStatus } from "../ops/types";
+import type { FleetView, SessionStatus } from "../ops/types";
 
-function pane(id: string, state: Pane["state"] = "idle"): Pane {
-  const [session, pane_id] = id.split("/");
-  return { id, session, workspace_id: "w1", tab_id: "w1:t1", pane_id, agent: "claude", name: null, state, title: null, cwd: null, model: null, summary: null, pending_prompt: null, focused: false, seq: 0, updated_at_ms: 0 };
-}
 const status = (name: string, machine: string | null, connected = true): SessionStatus => ({
   name, source: "herdr" as const, machine, local: machine === null, connected, version: "0.9.0", protocol: 22, error: null, updated_at_ms: 0,
 });
 const view: FleetView = {
   workspaces: [],
   sessions: [status("mini", "ds9"), status("studio", null), status("talk", "ds9")],
-  panes: [pane("talk/w4:p1", "blocked"), pane("studio/w1:p1", "working"), pane("talk/w1:p2"), pane("talk/w1:p3")],
+  panes: [pane("talk/w4:p1", { state: "blocked" }), pane("studio/w1:p1", { state: "working" }), pane("talk/w1:p2"), pane("talk/w1:p3")],
 };
 const svg = (uri: string): string => decodeURIComponent(uri.slice("data:image/svg+xml,".length));
 
