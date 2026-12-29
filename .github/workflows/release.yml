@@ -53,7 +53,7 @@ jobs:
           cp packages/plugin/dist/io.gamov.lcars.streamDeckPlugin release/
           cp scripts/install.sh release/
           cp packages/ops/launchd/io.gamov.lcars.ops.plist.template release/
-          shasum -a 256 release/* > release/SHA256SUMS
+          scripts/write-checksums.sh release
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
