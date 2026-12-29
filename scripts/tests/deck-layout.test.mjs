@@ -181,25 +181,29 @@ test("a bad file reports every problem", () => {
 });
 
 test("the command line exports once, diffs, and rejects misuse", (t) => {
-  const { root, profiles } = fixture(t);
+  const { root, profiles, page } = fixture(t);
+  const before = fs.readFileSync(page, "utf8");
   const file = path.join(root, "config/decks.json");
   const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args, "--file", file, "--profiles", profiles], { encoding: "utf8" });
   const early = run("diff");
   assert.equal(early.status, 1);
   assert.match(early.stderr, /deck-export/);
   assert.equal(run("export").status, 0);
-  assert.equal(run("export").status, 1);
+  const original = read(file);
   const fresh = run("diff");
   assert.equal(fresh.status, 0, fresh.stderr);
   assert.match(fresh.stdout, /decks match the file/);
-  const layout = read(file);
+  const layout = structuredClone(original);
   layout.pages[0].keys["2,0"] = { action: "dictate" };
   fs.writeFileSync(file, JSON.stringify(layout));
+  assert.equal(run("export").status, 1);
   const changed = run("diff");
   assert.equal(changed.status, 0, changed.stderr);
   assert.match(changed.stdout, /keys 2,0: add dictate/);
+  assert.deepEqual(read(file), layout);
+  assert.equal(fs.readFileSync(page, "utf8"), before);
   assert.equal(run("export", "--force").status, 0);
-  assert.deepEqual(read(file), exportLayout(profiles));
+  assert.deepEqual(read(file), original);
   assert.equal(run("warp").status, 2);
   assert.equal(run("diff", "--nope").status, 2);
 });

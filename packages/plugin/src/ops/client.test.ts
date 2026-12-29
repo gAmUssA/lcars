@@ -1,7 +1,7 @@
 import { expect, onTestFinished, test, vi } from "vitest";
 import { EventEmitter, once } from "node:events";
 import { WebSocketServer, type WebSocket } from "ws";
-import { createOpsClient, wsUrl } from "./client";
+import { createOpsClient, wsUrl, type OpsClientOptions } from "./client";
 import type { FleetView } from "./types";
 
 const view = (n: number): FleetView => ({
@@ -10,21 +10,18 @@ const view = (n: number): FleetView => ({
   panes: [],
 });
 
-async function connect() {
+async function connect(options: Pick<OpsClientOptions, "token" | "onLog"> = {}) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0, path: "/fleet/ws" });
   await once(server, "listening");
   const { port } = server.address() as { port: number };
   const events = new EventEmitter();
-  const token = vi.fn(() => null);
   const views: FleetView[] = [];
   const downs: string[] = [];
-  const logs: string[] = [];
   const client = createOpsClient({
     url: `http://127.0.0.1:${port}`,
-    token,
+    ...options,
     onView(v) { views.push(v); events.emit("view"); },
     onDown(reason) { downs.push(reason); events.emit("down"); },
-    onLog: (message) => logs.push(message),
   });
   onTestFinished(async () => {
     client.stop();
@@ -42,7 +39,7 @@ async function connect() {
   }
   // A received view proves the client completed its side of the handshake.
   await send(first, 1);
-  return { server, client, first, send, token, events, views, downs, logs };
+  return { server, client, first, send, events, views, downs };
 }
 
 test("wsUrl maps the http base to the /fleet/ws endpoint", () => {
@@ -52,7 +49,8 @@ test("wsUrl maps the http base to the /fleet/ws endpoint", () => {
 });
 
 test("delivers parsed views and ignores malformed messages", async () => {
-  const { first, send, views, logs } = await connect();
+  const logs: string[] = [];
+  const { first, send, views } = await connect({ onLog: (message) => logs.push(message) });
   first.send("{not json");
   await send(first, 2);
   expect(views.map((v) => v.sessions[0].updated_at_ms)).toEqual([1, 2]);
@@ -60,7 +58,8 @@ test("delivers parsed views and ignores malformed messages", async () => {
 });
 
 test("reports a loss once and reconnects after one second", async () => {
-  const { server, first, send, token, events, views, downs } = await connect();
+  const token = vi.fn(() => null);
+  const { server, first, send, events, views, downs } = await connect({ token });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const lost = once(events, "down");
   first.close(1001, "restart");

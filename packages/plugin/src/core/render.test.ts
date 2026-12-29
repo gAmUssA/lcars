@@ -49,8 +49,8 @@ test("Codex draws one OpenAI knot", () => {
 test("status glyph sits in the top-left corner, title under the logo", () => {
   const svg = decode(renderKeySvg({ ...base, status: "blocked", label: "Computer setup" }));
   expect(svg).toContain('<text x="10" y="26" font-family="sans-serif" font-size="20" fill="#fff" text-anchor="start">▲</text>');
-  expect(svg).toContain('y="84"');
-  expect(svg).toContain('y="106"');
+  expect(svg).toMatch(/y="84"[^>]*>Computer</);
+  expect(svg).toMatch(/y="106"[^>]*>setup</);
 });
 
 test("session tag appears only when given", () => {
