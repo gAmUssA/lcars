@@ -42,6 +42,12 @@ test("known agents get a centred logo, unknown agents a two-letter code", () => 
   expect(other).toContain('x="72"');
 });
 
+test("codex shows the OpenAI knot, not the cloud-shaped Codex mark", () => {
+  const svg = decode(renderKeySvg({ ...base, agent: "codex" }));
+  expect(svg).toContain('d="M9.205 8.658');
+  expect(svg).not.toContain('d="M8.086.457');
+});
+
 test("status glyph sits in the top-left corner, title under the logo", () => {
   const svg = decode(renderKeySvg({ ...base, status: "blocked", label: "Computer setup" }));
   expect(svg).toContain('<text x="10" y="26" font-family="sans-serif" font-size="20" fill="#fff" text-anchor="start">▲</text>');
