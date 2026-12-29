@@ -476,16 +476,15 @@ mod tests {
         path
     }
 
-    /// A fake Herdr: one request per connection, replays the recorded
-    /// status frames after a subscribe, then closes. Returns the subscribe
-    /// requests it saw so tests can check pane filters.
+    /// Replay each frame once. New panes also appear in later snapshots.
     async fn fake_herdr(
-        path: PathBuf,
+        listener: UnixListener,
         protocol: u32,
-        push_after_subscribe: Vec<String>,
+        mut push_after_subscribe: Vec<String>,
         seen_subscribes: mpsc::UnboundedSender<Value>,
     ) {
-        let listener = UnixListener::bind(&path).unwrap();
+        let mut panes = vec![pane_json()];
+        let mut pending = Vec::new();
         loop {
             let (stream, _) = listener.accept().await.unwrap();
             let mut lines = BufReader::new(stream).lines();
@@ -503,12 +502,14 @@ mod tests {
                 "session.snapshot" => {
                     json!({"id": id, "result": {"type":"session_snapshot","snapshot":{
                         "version":"9.9.9","protocol":protocol,"tabs":[],"layouts":[],
-                        "workspaces":[{"workspace_id":"w9","number":1,"label":"lcars","focused":true,"pane_count":1,"tab_count":1,"active_tab_id":"w9:t1","agent_status":"idle"}],
-                        "panes":[pane_json()],
+                        "workspaces":[{"workspace_id":"w9","number":1,"label":"lcars","focused":true,"pane_count":panes.len(),"tab_count":1,"active_tab_id":"w9:t1","agent_status":"idle"}],
+                        "panes":panes,
                         "agents":[]
                     }}})
                 }
                 "events.subscribe" => {
+                    // A premature snapshot before the swap must still see the old pane set.
+                    panes.append(&mut pending);
                     seen_subscribes.send(req.clone()).unwrap();
                     json!({"id": id, "result": {"type":"subscription_started"}})
                 }
@@ -528,25 +529,27 @@ mod tests {
                 .await
                 .unwrap();
             if req["method"] == "events.subscribe" {
-                for push in &push_after_subscribe {
+                for push in push_after_subscribe.drain(..) {
+                    let frame: Value = serde_json::from_str(&push).unwrap();
+                    if let Some(pane) = frame["data"].get("pane") {
+                        pending.push(pane.clone());
+                    }
                     stream
                         .write_all(format!("{push}\n").as_bytes())
                         .await
                         .unwrap();
                 }
-                // Hold the stream open briefly, then close to end the connection.
-                tokio::time::sleep(Duration::from_millis(200)).await;
             }
             drop(stream);
         }
     }
 
     #[tokio::test]
-    async fn client_replays_recorded_flow_into_host_events() {
+    async fn client_replays_recorded_flow_into_session_events() {
         let path = temp_socket("replay");
         let (subs_tx, mut subs_rx) = mpsc::unbounded_channel();
         let server = tokio::spawn(fake_herdr(
-            path.clone(),
+            UnixListener::bind(&path).unwrap(),
             HERDR_PROTOCOL,
             fixture_lines("A-filtered-status"),
             subs_tx,
@@ -562,12 +565,32 @@ mod tests {
 
         let mut events = Vec::new();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while !matches!(events.last(), Some(SessionEvent::Disconnected { .. })) {
+        // The two follow-up reads can finish in either order, even after EOF.
+        let (mut closed, mut prompted, mut refreshed) = (false, false, false);
+        while !(closed && prompted && refreshed) {
             let (session, event) = tokio::time::timeout_at(deadline, rx.recv())
                 .await
                 .expect("events arrive in time")
                 .expect("sender alive");
             assert_eq!(session, "fake");
+            match &event {
+                SessionEvent::Connected { .. } if !events.is_empty() => {
+                    panic!("reconnected before receiving all follow-ups: {events:?}");
+                }
+                SessionEvent::Disconnected { error } => {
+                    assert!(error.contains("closed"), "{error}");
+                    closed = true;
+                }
+                SessionEvent::AgentRefreshed(agent) => {
+                    assert_eq!(agent.completion_seq, Some(7));
+                    refreshed = true;
+                }
+                SessionEvent::PromptRead { prompt, .. } => {
+                    assert_eq!(prompt.as_deref(), Some("Which colour do you prefer?"));
+                    prompted = true;
+                }
+                _ => {}
+            }
             events.push(event);
         }
 
@@ -604,39 +627,10 @@ mod tests {
                 AgentState::Unknown
             ]
         );
-        // The idle event triggered an agent.get on its own task; its result
-        // may land just after the stream loss, so give it a moment.
-        let mut refreshed = events
-            .iter()
-            .any(|e| matches!(e, SessionEvent::AgentRefreshed(a) if a.completion_seq == Some(7)));
-        while !refreshed {
-            match tokio::time::timeout(Duration::from_secs(2), rx.recv()).await {
-                Ok(Some((_, SessionEvent::AgentRefreshed(a)))) if a.completion_seq == Some(7) => {
-                    refreshed = true
-                }
-                Ok(Some(_)) => continue,
-                _ => break,
-            }
-        }
-        assert!(refreshed, "{events:?}");
-        // The blocked event triggered an agent.read; its question arrives as PromptRead.
-        let wanted = |e: &SessionEvent| matches!(e, SessionEvent::PromptRead { prompt: Some(p), .. } if p == "Which colour do you prefer?");
-        let mut prompted = events.iter().any(wanted);
-        while !prompted {
-            match tokio::time::timeout(Duration::from_secs(2), rx.recv()).await {
-                Ok(Some((_, e))) => prompted = wanted(&e),
-                _ => break,
-            }
-        }
-        assert!(prompted, "no PromptRead with the recorded question");
         runner.abort();
         server.abort();
-        // Server closed the stream: client reports the loss and will retry.
-        assert!(
-            matches!(events.last(), Some(SessionEvent::Disconnected { error }) if error.contains("closed"))
-        );
 
-        let subscribe = subs_rx.recv().await.unwrap();
+        let subscribe = subs_rx.try_recv().unwrap();
         let subs = subscribe["params"]["subscriptions"].as_array().unwrap();
         let kinds: Vec<&str> = subs.iter().map(|s| s["type"].as_str().unwrap()).collect();
         assert_eq!(
@@ -669,7 +663,7 @@ mod tests {
         let mut created: Value = serde_json::from_str(&pane_created_line()).unwrap();
         created["data"]["pane"]["pane_id"] = json!("w9:p7");
         let server = tokio::spawn(fake_herdr(
-            path.clone(),
+            UnixListener::bind(&path).unwrap(),
             HERDR_PROTOCOL,
             vec![created.to_string()],
             subs_tx,
@@ -685,40 +679,38 @@ mod tests {
             .run(tx),
         );
 
-        let mut saw_created = false;
+        let mut created = false;
+        let mut snapshots = Vec::new();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while !saw_created {
+        loop {
             let (_, event) = tokio::time::timeout_at(deadline, rx.recv())
                 .await
                 .unwrap()
                 .unwrap();
-            if let SessionEvent::PaneCreated(pane) = event {
-                assert_eq!(pane.pane_id, "w9:p7");
-                saw_created = true;
+            match event {
+                SessionEvent::PaneCreated(pane) => {
+                    assert_eq!(pane.pane_id, "w9:p7");
+                    created = true;
+                }
+                SessionEvent::Snapshot { panes, .. } if created => {
+                    snapshots.push(
+                        panes
+                            .into_iter()
+                            .map(|pane| pane.pane_id)
+                            .collect::<Vec<_>>(),
+                    );
+                }
+                SessionEvent::Disconnected { error } => {
+                    assert!(error.contains("closed"), "{error}");
+                    break;
+                }
+                _ => {}
             }
         }
-        let first = tokio::time::timeout_at(deadline, subs_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        let second = tokio::time::timeout_at(deadline, subs_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        // Frames buffered on the dropped connection are gone: a snapshot follows the swap.
-        let mut snapshots_after_created = 0;
-        while let Ok(Some((_, event))) =
-            tokio::time::timeout(Duration::from_millis(800), rx.recv()).await
-        {
-            if matches!(event, SessionEvent::Snapshot { .. }) {
-                snapshots_after_created += 1;
-                break;
-            }
-        }
-        assert_eq!(
-            snapshots_after_created, 1,
-            "expected a snapshot after the re-subscribe"
-        );
+        assert_eq!(snapshots, [["w9:p2", "w9:p7"]]);
+        let first = subs_rx.try_recv().unwrap();
+        let second = subs_rx.try_recv().unwrap();
+        assert!(subs_rx.try_recv().is_err());
         runner.abort();
         server.abort();
         let ids = |v: &Value| -> Vec<String> {
@@ -738,7 +730,12 @@ mod tests {
     async fn protocol_mismatch_is_reported_not_connected() {
         let path = temp_socket("proto");
         let (subs_tx, _subs_rx) = mpsc::unbounded_channel();
-        let server = tokio::spawn(fake_herdr(path.clone(), 21, vec![], subs_tx));
+        let server = tokio::spawn(fake_herdr(
+            UnixListener::bind(&path).unwrap(),
+            21,
+            vec![],
+            subs_tx,
+        ));
         let (tx, mut rx) = mpsc::channel(8);
         let runner = tokio::spawn(
             SessionClient::new(
@@ -770,7 +767,9 @@ mod tests {
         let status = parse_frame(r#"{"data":{"agent":"x","agent_status":"blocked","pane_id":"w1:p1","workspace_id":"w1"},"event":"pane.agent_status_changed"}"#).unwrap();
         match dispatch(status) {
             Some(SessionEvent::StatusChanged(e)) => {
-                assert_eq!(e.agent_status, AgentStatus::Blocked)
+                assert_eq!(e.agent_status, AgentStatus::Blocked);
+                assert_eq!(e.pane_id, "w1:p1");
+                assert_eq!(e.agent.as_deref(), Some("x"));
             }
             other => panic!("{other:?}"),
         }

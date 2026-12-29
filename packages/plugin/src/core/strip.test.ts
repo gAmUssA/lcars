@@ -1,18 +1,10 @@
 import { expect, test } from "vitest";
+import { pane } from "../test/pane";
 import { renderStripSegment, stripTap, totalsOf, type StripScene } from "./strip";
-import type { Pane } from "../ops/types";
 
 function decode(uri: string): string {
   expect(uri.startsWith("data:image/svg+xml,")).toBe(true);
   return decodeURIComponent(uri.slice("data:image/svg+xml,".length));
-}
-
-function s(id: string, over: Partial<Pane> = {}): Pane {
-  const [session, pane_id] = id.split("/");
-  return {
-    id, session, workspace_id: "w1", tab_id: "w1:t1", pane_id, agent: "claude", name: null, state: "idle",
-    title: null, cwd: null, model: null, summary: null, pending_prompt: null, focused: false, seq: 0, updated_at_ms: 0, ...over,
-  };
 }
 
 const online = { source: "herdr" as const, machine: null, local: false, connected: true, version: null, protocol: null, error: null, updated_at_ms: 0 };
@@ -69,8 +61,8 @@ test("selected session gets a border and tapping it clears the filter", () => {
 
 test("ticker shows the current blocked agent and tapping focuses it", () => {
   const blocked = [
-    s("studio/w1:p2", { state: "blocked", name: "cue-judge", title: "Judge brief for notch-r2" }),
-    s("mini/w7:p1", { state: "blocked" }),
+    pane("studio/w1:p2", { state: "blocked", name: "cue-judge", title: "Judge brief for notch-r2" }),
+    pane("mini/w7:p1", { state: "blocked" }),
   ];
   const ticker: StripScene = { ...fleet, mode: "ticker", blocked, tickerIndex: 1 };
   const svg = decode(renderStripSegment(ticker, 0));
@@ -100,5 +92,5 @@ test("a dead Ops connection paints the strip dark", () => {
 });
 
 test("totals count states", () => {
-  expect(totalsOf([s("h/p1", { state: "blocked" }), s("h/p2")])).toEqual({ blocked: 1, done: 0, working: 0, idle: 1, unknown: 0 });
+  expect(totalsOf([pane("h/p1", { state: "blocked" }), pane("h/p2")])).toEqual({ blocked: 1, done: 0, working: 0, idle: 1, unknown: 0 });
 });

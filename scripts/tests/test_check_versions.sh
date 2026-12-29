@@ -1,40 +1,34 @@
 #!/usr/bin/env bash
-# Harness for scripts/check-versions.sh: one agreeing tree it must accept,
-# one disagreeing tree and one mismatched tag it must reject.
-set -uo pipefail
+set -euo pipefail
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../check-versions.sh"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"; return 0 2>/dev/null || exit 0' EXIT
-fail=0
+root="$(mktemp -d)"
+trap 'rm -rf "$root"' EXIT
+mkdir -p "$root/packages/ops" "$root/packages/plugin/io.gamov.lcars.sdPlugin"
 
-make_tree() { # dir cargo npm manifest changelog
-  local d="$1"
-  mkdir -p "$d/packages/ops" "$d/packages/plugin/io.gamov.lcars.sdPlugin"
-  printf '[workspace.package]\nversion = "%s"\n' "$2" > "$d/packages/ops/Cargo.toml"
-  printf '{\n  "name": "lcars",\n  "version": "%s"\n}\n' "$3" > "$d/packages/plugin/package.json"
-  printf '{\n  "Name": "LCARS",\n  "Version": "%s"\n}\n' "$4" > "$d/packages/plugin/io.gamov.lcars.sdPlugin/manifest.json"
-  printf '# Changelog\n\n## %s — 2026-10-19\n' "$5" > "$d/CHANGELOG.md"
+check() { # name, expected exit, cargo, npm, manifest, changelog, optional tag
+  local name="$1" want="$2" rc=0 out ok=false
+  printf '[workspace.package]\nversion = "%s"\n' "$3" > "$root/packages/ops/Cargo.toml"
+  printf '{"version": "%s"}\n' "$4" > "$root/packages/plugin/package.json"
+  printf '{"Version": "%s.0"}\n' "$5" > "$root/packages/plugin/io.gamov.lcars.sdPlugin/manifest.json"
+  printf '# Changelog\n\n## %s — 2026-10-19\n' "$6" > "$root/CHANGELOG.md"
+
+  shift 6
+  out=$(LCARS_ROOT="$root" bash "$SCRIPT" "$@" 2>"$root/err") || rc=$?
+  if [ "$want" -eq 0 ]; then ok=true; fi
+  if [[ "$rc" -ne "$want" || "$out" != *"\"ok\":$ok"* ]]; then
+    echo "FAIL $name (exit $rc): $out" >&2
+    cat "$root/err" >&2
+    exit 1
+  fi
+  echo "ok   $name"
 }
 
-make_tree "$TMP/good" 0.1.1 0.1.1 0.1.1.0 0.1.1
-if out=$(LCARS_ROOT="$TMP/good" bash "$SCRIPT" v0.1.1 2>/dev/null) && [[ "$out" == *'"ok":true'* ]]; then
-  echo "ok   accepts an agreeing tree and matching tag"
-else
-  echo "FAIL should accept an agreeing tree: $out"; fail=1
-fi
-
-if LCARS_ROOT="$TMP/good" bash "$SCRIPT" v0.2.0 >/dev/null 2>&1; then
-  echo "FAIL should reject a tag that differs from the tree"; fail=1
-else
-  echo "ok   rejects a mismatched tag"
-fi
-
-make_tree "$TMP/bad" 0.1.1 0.1.0 0.4.0.0 0.1.1
-if LCARS_ROOT="$TMP/bad" bash "$SCRIPT" >/dev/null 2>&1; then
-  echo "FAIL should reject disagreeing versions"; fail=1
-else
-  echo "ok   rejects disagreeing versions"
-fi
-
-[ "$fail" -eq 0 ]
+check "accepts an untagged tree"  0 0.1.1 0.1.1 0.1.1 0.1.1
+check "accepts matching versions" 0 0.1.1 0.1.1 0.1.1 0.1.1 v0.1.1
+check "rejects a tag mismatch"    1 0.1.1 0.1.1 0.1.1 0.1.1 v0.2.0
+check "rejects Cargo drift"       1 0.2.0 0.1.1 0.1.1 0.1.1
+check "rejects npm drift"         1 0.1.1 0.2.0 0.1.1 0.1.1
+check "rejects manifest drift"    1 0.1.1 0.1.1 0.2.0 0.1.1
+check "rejects changelog drift"   1 0.1.1 0.1.1 0.1.1 0.2.0

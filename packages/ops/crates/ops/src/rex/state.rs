@@ -639,11 +639,8 @@ mod tests {
 
     #[test]
     fn snapshot_maps_terminal_blocks_to_panes() {
-        let session = snapshot();
-        assert_eq!(session.label, "lcars-probe");
-        assert_eq!(session.blocks.len(), 2);
         let mut state = State::default();
-        state.put(session);
+        state.put(snapshot());
         let (panes, workspaces) = state.fleet(fixture_now());
         assert_eq!(workspaces.len(), 1);
         assert_eq!(workspaces[0].label, "lcars-probe");
@@ -694,8 +691,13 @@ mod tests {
             events.last(),
             Some(Event::SessionDestroyed { .. })
         ));
-        // Client joins, process changes and owner changes are not Ops's business.
-        assert!(EVENTS.lines().count() > events.len());
+        for kind in ["client_joined", "process_changed", "block_owner_changed"] {
+            let mut frames = EVENTS.lines().filter(|line| line.contains(kind)).peekable();
+            assert!(frames.peek().is_some(), "missing {kind} in recording");
+            for frame in frames {
+                assert_eq!(parse_event(frame), None, "{kind}");
+            }
+        }
     }
 
     #[test]
@@ -760,9 +762,9 @@ mod tests {
             AgentState::Blocked,
             Some("Allow the probe?".into())
         )));
-        // The last report came from codex in the same block.
-        assert!(seen.iter().any(|(a, ..)| a.as_deref() == Some("codex")));
-        // The session was destroyed at the end of the recording.
+        assert!(
+            matches!(seen.last(), Some((Some(agent), AgentState::Idle, _)) if agent == "codex")
+        );
         assert!(state.sessions.is_empty());
     }
 
@@ -810,7 +812,7 @@ mod tests {
     fn non_root_records_and_other_creators_are_ignored() {
         let child = r#"{"type":"session_event","payload":{"session_id":"session:s","event":{"type":"block_event","payload":{"block_id":"block:b","creator_name":"com.superlogical.terminal","name":"program_status_changed","payload":{"id":"build/test","record":{"state":"working","updated_at":"2026-11-28T00:00:00Z"}}}}}}"#;
         assert_eq!(parse_event(child), None);
-        let other = r#"{"type":"session_event","payload":{"session_id":"session:s","event":{"type":"block_event","payload":{"block_id":"block:b","creator_name":"com.superlogical.onboarding","name":"step_changed","payload":{}}}}}"#;
+        let other = r#"{"type":"session_event","payload":{"session_id":"session:s","event":{"type":"block_event","payload":{"block_id":"block:b","creator_name":"com.superlogical.onboarding","name":"title_changed","payload":{"title":"Welcome"}}}}}"#;
         assert_eq!(parse_event(other), None);
         let removed = r#"{"type":"session_event","payload":{"session_id":"session:s","event":{"type":"block_event","payload":{"block_id":"block:b","creator_name":"com.superlogical.terminal","name":"program_status_removed","payload":{"ids":[""],"reason":"prompt"}}}}}"#;
         assert_eq!(
@@ -953,7 +955,6 @@ mod tests {
         });
         assert_eq!(effect, Effect::Changed);
         assert_eq!(state_of(&state, "block:b", now + HOUR), AgentState::Done);
-        // Seen is only for finished records.
         assert!(!state.mark_seen("session:s", "block:missing"));
     }
 
@@ -964,7 +965,6 @@ mod tests {
         // The done arrives while block:a already has focus: not a look, still done.
         state.put(two_windows("window:a", DONE_AT));
         assert_eq!(state_of(&state, "block:a", now), AgentState::Done);
-        // Same picture again changes nothing.
         assert!(!state.put(two_windows("window:a", DONE_AT)));
         // The operator switches to window:b in Rex: block:b is seen, block:a is not.
         assert!(state.put(two_windows("window:b", DONE_AT)));

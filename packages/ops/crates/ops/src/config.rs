@@ -426,6 +426,7 @@ mod tests {
         let config = parse("[[sessions]]\nname = \"rex\"\nsource = \"rex\"\n").unwrap();
         assert_eq!(config.sessions[0].source, Source::Rex);
         assert!(config.sessions[0].is_local());
+        assert_eq!(config.sessions[0].machine_label(), None);
         let custom =
             parse("[[sessions]]\nname = \"rex\"\nsource = \"rex\"\nrex = \"/opt/rex/bin/rex\"\n")
                 .unwrap();
@@ -542,9 +543,6 @@ mod tests {
         let session = &config.sessions[0];
         assert!(!session.is_local());
         assert_eq!(session.machine_label().as_deref(), Some("studio"));
-        let local = parse("[[sessions]]\nname = \"rex\"\nsource = \"rex\"\n").unwrap();
-        assert!(local.sessions[0].is_local());
-        assert_eq!(local.sessions[0].machine_label(), None);
     }
 
     #[test]

@@ -700,6 +700,13 @@ mod tests {
             .collect()
     }
 
+    fn recorded_status(status: AgentStatus) -> PaneAgentStatusChangedEvent {
+        status_events()
+            .into_iter()
+            .find(|event| event.agent_status == status)
+            .expect("recorded status")
+    }
+
     const T0: u64 = 1_760_000_000_000;
 
     #[test]
@@ -716,7 +723,6 @@ mod tests {
         ));
         assert!(fleet.sessions["mini"].connected);
         assert_eq!(fleet.sessions["mini"].version.as_deref(), Some("0.9.0"));
-        // Same connect again is a no-op.
         assert!(!fleet.apply(
             "mini",
             SessionEvent::Connected {
@@ -751,18 +757,6 @@ mod tests {
         // The trailing `unknown` after each report is Herdr releasing the
         // synthetic test agent (see docs/herdr-api.md, fixture caveat).
         let events = status_events();
-        let states: Vec<AgentState> = events.iter().map(|e| e.agent_status.into()).collect();
-        assert_eq!(
-            states,
-            vec![
-                AgentState::Working,
-                AgentState::Unknown,
-                AgentState::Blocked,
-                AgentState::Unknown,
-                AgentState::Idle,
-                AgentState::Unknown,
-            ]
-        );
         let mut t = T0;
         for event in events {
             t += 100;
@@ -781,7 +775,6 @@ mod tests {
             t
         ));
         assert!(fleet.panes.is_empty());
-        // Closing again changes nothing.
         assert!(!fleet.apply(
             "studio",
             SessionEvent::PaneClosed {
@@ -799,10 +792,7 @@ mod tests {
             SessionEvent::PaneCreated(Box::new(pane_from_fixture())),
             T0,
         );
-        let blocked = status_events()
-            .into_iter()
-            .find(|e| e.agent_status == AgentStatus::Blocked)
-            .unwrap();
+        let blocked = recorded_status(AgentStatus::Blocked);
         assert!(fleet.apply("h", SessionEvent::StatusChanged(blocked.clone()), T0 + 1));
         assert!(!fleet.apply("h", SessionEvent::StatusChanged(blocked), T0 + 2));
         assert_eq!(fleet.panes["h/w9:p2"].updated_at_ms, T0 + 1);
@@ -811,10 +801,7 @@ mod tests {
     #[test]
     fn status_for_unseen_pane_creates_a_placeholder() {
         let mut fleet = Fleet::default();
-        let blocked = status_events()
-            .into_iter()
-            .find(|e| e.agent_status == AgentStatus::Blocked)
-            .unwrap();
+        let blocked = recorded_status(AgentStatus::Blocked);
         assert!(fleet.apply("h", SessionEvent::StatusChanged(blocked), T0));
         let pane = &fleet.panes["h/w9:p2"];
         assert_eq!(pane.state, AgentState::Blocked);
@@ -878,7 +865,6 @@ mod tests {
             T0 + 2
         ));
 
-        // Empty snapshot clears the session.
         assert!(fleet.apply(
             "studio",
             SessionEvent::Snapshot {
@@ -895,27 +881,23 @@ mod tests {
     fn sorted_puts_blocked_first_then_most_recent() {
         let mut fleet = Fleet::default();
         let pane = pane_from_fixture();
-        let mut a = pane.clone();
-        a.pane_id = "w1:p1".into();
-        let mut b = pane.clone();
-        b.pane_id = "w1:p2".into();
-        let mut c = pane;
-        c.pane_id = "w1:p3".into();
-        fleet.apply("h", SessionEvent::PaneCreated(Box::new(a)), T0 + 30);
-        fleet.apply("h", SessionEvent::PaneCreated(Box::new(b)), T0 + 20);
-        fleet.apply("h", SessionEvent::PaneCreated(Box::new(c)), T0 + 10);
-        let mut blocked = status_events()
-            .into_iter()
-            .find(|e| e.agent_status == AgentStatus::Blocked)
-            .unwrap();
-        blocked.pane_id = "w1:p3".into();
-        fleet.apply("h", SessionEvent::StatusChanged(blocked), T0 + 5);
+        let created = |id: &str| {
+            let mut p = pane.clone();
+            p.pane_id = id.into();
+            SessionEvent::PaneCreated(Box::new(p))
+        };
+        fleet.apply("h", created("w1:p2"), T0);
+        let mut blocked = recorded_status(AgentStatus::Blocked);
+        blocked.pane_id = "w1:p2".into();
+        fleet.apply("h", SessionEvent::StatusChanged(blocked), T0 + 10);
+        fleet.apply("h", created("w1:p1"), T0 + 20);
+        fleet.apply("h", created("w1:p3"), T0 + 30);
         let order: Vec<&str> = fleet
             .panes_sorted()
             .iter()
             .map(|s| s.pane_id.as_str())
             .collect();
-        assert_eq!(order, vec!["w1:p3", "w1:p1", "w1:p2"]);
+        assert_eq!(order, ["w1:p2", "w1:p3", "w1:p1"]);
     }
 
     /// AgentInfo as `agent.get` returned it right after the recorded turn in
@@ -938,7 +920,6 @@ mod tests {
             SessionEvent::PaneCreated(Box::new(pane_from_fixture())),
             T0,
         );
-        assert_eq!(derive_state(&finished_agent(false)), AgentState::Done);
         assert_eq!(derive_state(&finished_agent(true)), AgentState::Idle);
         assert!(fleet.apply(
             "h",
@@ -1093,7 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn workspaces_replace_per_host_and_sort_by_host_then_number() {
+    fn workspaces_replace_per_session_and_sort_by_session_then_number() {
         let mut fleet = Fleet::default();
         let ws = |id: &str,
                   number: usize,
@@ -1107,17 +1088,14 @@ mod tests {
             }))
             .unwrap()
         };
-        assert!(fleet.apply(
-            "studio",
-            SessionEvent::Workspaces(vec![
-                ws("w4", 2, "railway", "idle", false),
-                ws("w1", 1, "dotfiles", "working", true)
-            ]),
-            T0
-        ));
+        let studio = SessionEvent::Workspaces(vec![
+            ws("w4", 1, "railway", "idle", false),
+            ws("w1", 2, "dotfiles", "working", true),
+        ]);
+        assert!(fleet.apply("studio", studio.clone(), T0));
         assert!(fleet.apply(
             "mini",
-            SessionEvent::Workspaces(vec![ws("w7", 1, "watch", "blocked", true)]),
+            SessionEvent::Workspaces(vec![ws("w7", 3, "watch", "blocked", true)]),
             T0
         ));
         let order: Vec<&str> = fleet
@@ -1125,18 +1103,11 @@ mod tests {
             .iter()
             .map(|w| w.id.as_str())
             .collect();
-        assert_eq!(order, vec!["mini/w7", "studio/w1", "studio/w4"]);
+        assert_eq!(order, ["mini/w7", "studio/w4", "studio/w1"]);
         assert_eq!(fleet.workspaces["studio/w1"].state, AgentState::Working);
         assert_eq!(fleet.workspaces["mini/w7"].state, AgentState::Blocked);
         // Same list again: no change. A shorter list drops the missing one.
-        assert!(!fleet.apply(
-            "studio",
-            SessionEvent::Workspaces(vec![
-                ws("w4", 2, "railway", "idle", false),
-                ws("w1", 1, "dotfiles", "working", true)
-            ]),
-            T0 + 1
-        ));
+        assert!(!fleet.apply("studio", studio, T0 + 1));
         assert!(fleet.apply(
             "studio",
             SessionEvent::Workspaces(vec![ws("w1", 1, "dotfiles", "idle", true)]),
@@ -1176,10 +1147,7 @@ mod tests {
             SessionEvent::PaneCreated(Box::new(pane_from_fixture())),
             T0,
         );
-        let blocked = status_events()
-            .into_iter()
-            .find(|e| e.agent_status == AgentStatus::Blocked)
-            .unwrap();
+        let blocked = recorded_status(AgentStatus::Blocked);
         // A read that lands on a non-blocked pane is dropped.
         assert!(!fleet.apply(
             "h",
@@ -1212,11 +1180,7 @@ mod tests {
             fleet.panes["h/w9:p2"].pending_prompt.as_deref(),
             Some("Which colour do you prefer?")
         );
-        // Leaving blocked clears it.
-        let working = status_events()
-            .into_iter()
-            .find(|e| e.agent_status == AgentStatus::Working)
-            .unwrap();
+        let working = recorded_status(AgentStatus::Working);
         assert!(fleet.apply("h", SessionEvent::StatusChanged(working), T0 + 5));
         assert_eq!(fleet.panes["h/w9:p2"].pending_prompt, None);
     }
@@ -1281,7 +1245,7 @@ mod tests {
         assert!(fleet.apply(
             "rex",
             SessionEvent::Replace {
-                panes: first,
+                panes: first.clone(),
                 workspaces: vec![workspace.clone()]
             },
             T0 + 10
@@ -1289,14 +1253,10 @@ mod tests {
         assert_eq!(fleet.panes["rex/block:a"].session, "rex");
         assert_eq!(fleet.workspaces["rex/session:r1"].label, "Tempus");
         // Same picture again: nothing changes, timestamps stay.
-        let same = vec![
-            rex_pane("block:a", AgentState::Working, "Build"),
-            rex_pane("block:b", AgentState::Idle, "Notes"),
-        ];
         assert!(!fleet.apply(
             "rex",
             SessionEvent::Replace {
-                panes: same,
+                panes: first,
                 workspaces: vec![workspace.clone()]
             },
             T0 + 20
@@ -1314,7 +1274,6 @@ mod tests {
         assert_eq!(fleet.panes["rex/block:a"].state, AgentState::Blocked);
         assert_eq!(fleet.panes["rex/block:a"].updated_at_ms, T0 + 30);
         assert!(!fleet.panes.contains_key("rex/block:b"));
-        // Another session's panes are untouched.
         assert_eq!(fleet.panes_for("studio").count(), 1);
         assert_eq!(fleet.sessions["rex"].source, Source::Rex);
         assert!(fleet.sessions["rex"].local);

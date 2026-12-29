@@ -1,16 +1,9 @@
 import { expect, test } from "vitest";
+import { pane } from "../test/pane";
 import manifest from "../../io.gamov.lcars.sdPlugin/manifest.json";
 import { createFleetStore } from "../core/store";
-import { DIAL_UUIDS, ROWS_PER_TICK, sceneFrom, scrollDelta } from "./dials";
-import type { FleetView, Pane } from "../ops/types";
-
-function pane(id: string, over: Partial<Pane> = {}): Pane {
-  const [session, pane_id] = id.split("/");
-  return {
-    id, session, workspace_id: "w1", tab_id: "w1:t1", pane_id, agent: "claude", name: null, state: "idle",
-    title: null, cwd: null, model: null, summary: null, pending_prompt: null, focused: false, seq: 0, updated_at_ms: 0, ...over,
-  };
-}
+import { DIAL_UUIDS, sceneFrom, scrollDelta } from "./dials";
+import type { FleetView } from "../ops/types";
 
 test("every dial uuid is declared in the manifest as an Encoder with the strip layout", () => {
   const encoders = manifest.Actions.filter((a) => a.Controllers.includes("Encoder"));
@@ -19,7 +12,6 @@ test("every dial uuid is declared in the manifest as an Encoder with the strip l
 });
 
 test("clockwise ticks scroll toward the bottom, three rows per tick", () => {
-  expect(ROWS_PER_TICK).toBe(3);
   expect(scrollDelta(2)).toBe(-6);
   expect(scrollDelta(-1)).toBe(3);
 });

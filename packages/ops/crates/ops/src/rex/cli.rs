@@ -295,13 +295,6 @@ pub async fn raise_app() -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn herdr_key_names_become_rex_key_names() {
-        assert_eq!(rex_key("esc"), "escape");
-        assert_eq!(rex_key("enter"), "enter");
-        assert_eq!(rex_key("ctrl+c"), "ctrl+c");
-    }
-
     #[tokio::test]
     async fn a_missing_binary_names_the_config_fix() {
         let cli = RexCli::new(PathBuf::from("/nonexistent/rex"));
@@ -311,7 +304,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_failing_call_reports_the_exit_and_the_fix() {
-        // `false` stands in for a rex that cannot reach its server.
         let cli = RexCli::new(PathBuf::from("/usr/bin/false"));
         let err = cli.sessions().await.unwrap_err();
         let text = format!("{err:#}");
@@ -389,16 +381,20 @@ mod tests {
             &format!("*client\\ ls*) printf '%s' '{TWO_APPS}';;"),
         );
         let cli = RexCli::new(script);
-        cli.send_keys("session:s", "block:b", &["esc".into(), "ctrl+c".into()])
-            .await
-            .unwrap();
+        cli.send_keys(
+            "session:s",
+            "block:b",
+            &["esc".into(), "ctrl+c".into(), "return".into()],
+        )
+        .await
+        .unwrap();
         cli.focus("session:s", Some("window:w"), Some("block:b"))
             .await
             .unwrap();
         assert_eq!(
             argv(&log),
             [
-                "argv:--autostart=false send-key -s session:s -b block:b escape ctrl+c",
+                "argv:--autostart=false send-key -s session:s -b block:b escape ctrl+c enter",
                 "argv:--autostart=false client ls --json",
                 "argv:--autostart=false do -C client:studio session.select session_id=session:s window_id=window:w",
                 "argv:--autostart=false focus -s session:s block:b",
@@ -408,25 +404,28 @@ mod tests {
 
     #[test]
     fn only_one_connected_unix_app_client_is_this_machines_rex_app() {
-        let pick = |s: &str| local_app_client(&serde_json::from_str(s).unwrap());
-        assert_eq!(pick(TWO_APPS).as_deref(), Some("client:studio"));
-        // Only another machine's Rex.app: never select on its screen.
+        use serde_json::json;
+
+        let client = |id: &str, transport: &str, state: &str| {
+            json!({
+                "client_id": id, "info": {"kind":"app"},
+                "principal": {"transport":transport}, "connection_state": state,
+            })
+        };
+        let pick = |clients: Vec<Value>| local_app_client(&json!({"clients": clients}));
         assert_eq!(
-            pick(
-                r#"{"clients":[{"client_id":"client:mini","info":{"kind":"app"},"principal":{"transport":"tailscale"},"connection_state":"connected"}]}"#
-            ),
+            pick(vec![client("client:mini", "tailscale", "connected")]),
             None
         );
-        // Two local apps are as ambiguous to Ops as to Rex.
+        assert_eq!(pick(vec![client("client:a", "unix", "disconnected")]), None);
         assert_eq!(
-            pick(
-                r#"{"clients":[
-                {"client_id":"client:a","info":{"kind":"app"},"principal":{"transport":"unix"},"connection_state":"connected"},
-                {"client_id":"client:b","info":{"kind":"app"},"principal":{"transport":"unix"},"connection_state":"connected"}]}"#
-            ),
+            pick(vec![
+                client("client:a", "unix", "connected"),
+                client("client:b", "unix", "connected"),
+            ]),
             None
         );
-        assert_eq!(pick(r#"{"clients":[]}"#), None);
+        assert_eq!(pick(vec![]), None);
     }
 
     #[tokio::test]
@@ -502,15 +501,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_failing_remote_call_names_the_remote_check() {
-        let dir =
-            std::env::temp_dir().join(format!("ops-fake-rex-{}-remote-fail", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("rex");
-        crate::rex::install_fake_script(
-            &script,
-            "#!/bin/sh\necho 'cannot reach server' >&2\nexit 1\n",
-        );
+        let (script, _) =
+            scripted_rex("remote-fail", "*) echo 'cannot reach server' >&2; exit 1;;");
         let cli = RexCli::new(script).with_server(Some("studio".into()));
         let text = format!("{:#}", cli.version().await.unwrap_err());
         assert!(text.contains("cannot reach server"), "{text}");

@@ -116,6 +116,7 @@ test("a stopped app is not launched", async (t) => {
   const app = fakeApp({ running: false });
   await applyLayout({ ...f, layout, actions, app });
   assert.deepEqual(app.calls, []);
+  assert.deepEqual(read(f.page).Controllers[0].Actions, { "3,1": foreign });
 });
 
 test("an app that will not quit leaves the pages alone", async (t) => {
@@ -138,7 +139,7 @@ test("the app comes back and the page survives when the backup fails", async (t)
   layout.pages[0].keys = {};
   fs.writeFileSync(f.backups, "a file where the backup folder goes");
   const app = fakeApp();
-  await assert.rejects(applyLayout({ ...f, layout, actions, app }));
+  await assert.rejects(applyLayout({ ...f, layout, actions, app }), (e) => e.path?.startsWith(f.backups));
   assert.deepEqual(app.calls, ["quit", "launch"]);
   assert.equal(fs.readFileSync(f.page, "utf8"), before);
 });
@@ -188,12 +189,17 @@ test("the command line exports once, diffs, and rejects misuse", (t) => {
   assert.match(early.stderr, /deck-export/);
   assert.equal(run("export").status, 0);
   assert.equal(run("export").status, 1);
-  assert.equal(run("export", "--force").status, 0);
-  assert.match(run("diff").stdout, /decks match the file/);
+  const fresh = run("diff");
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.match(fresh.stdout, /decks match the file/);
   const layout = read(file);
   layout.pages[0].keys["2,0"] = { action: "dictate" };
   fs.writeFileSync(file, JSON.stringify(layout));
-  assert.match(run("diff").stdout, /keys 2,0: add dictate/);
+  const changed = run("diff");
+  assert.equal(changed.status, 0, changed.stderr);
+  assert.match(changed.stdout, /keys 2,0: add dictate/);
+  assert.equal(run("export", "--force").status, 0);
+  assert.deepEqual(read(file), exportLayout(profiles));
   assert.equal(run("warp").status, 2);
   assert.equal(run("diff", "--nope").status, 2);
 });
