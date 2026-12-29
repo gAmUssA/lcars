@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Deck layouts from a file. `make deck-export` writes the LCARS keys of every deck to `~/.config/ops/decks.json`, `make deck-diff` shows what differs, and `make deck` applies the file with a backup. Your own pages and other plugins' keys are never touched.
 - `SHA256SUMS` in a release names the assets without a folder, so `shasum -a 256 -c SHA256SUMS` works where you downloaded them. It listed `release/<asset>` before and failed on every file.
 - Codex keys show the OpenAI knot, as Rex does, instead of the cloud-shaped Codex mark.
 - A Workspace Key for a Rex session no longer brings iTerm2 up over Rex. Ops showed the Rex session in Rex.app, then the plugin raised iTerm2 on top as it does for Herdr. `focus_workspace` now answers `revealed` like `focus`, and the key raises iTerm2 only when Ops did not show the workspace itself.

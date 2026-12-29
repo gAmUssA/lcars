@@ -6,7 +6,7 @@ PLUGIN_UUID := io.gamov.lcars
 LABEL := io.gamov.lcars.ops
 PLIST := $(HOME)/Library/LaunchAgents/$(LABEL).plist
 
-.PHONY: help build test pack install install-skill start stop status restart uninstall
+.PHONY: help build test pack install install-skill deck deck-diff deck-export start stop status restart uninstall
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -31,6 +31,15 @@ install-skill: ## Symlink the lcars skill into ~/.claude/skills
 	mkdir -p $(HOME)/.claude/skills
 	ln -sfn $(CURDIR)/packages/skill/lcars $(HOME)/.claude/skills/lcars
 	@echo "linked ~/.claude/skills/lcars"
+
+deck: ## Apply ~/.config/ops/decks.json to the LCARS pages (quits and relaunches Stream Deck)
+	node scripts/deck-layout.mjs apply
+
+deck-diff: ## Show what `make deck` would change
+	node scripts/deck-layout.mjs diff
+
+deck-export: ## Write ~/.config/ops/decks.json from the current LCARS pages
+	node scripts/deck-layout.mjs export
 
 start: ## Load the launchd agent (starts Ops now and at login)
 	launchctl bootstrap gui/$$(id -u) $(PLIST)

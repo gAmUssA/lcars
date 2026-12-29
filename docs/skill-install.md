@@ -1,6 +1,6 @@
 # Installing the `lcars` Claude Code skill
 
-The skill at `packages/skill/lcars/SKILL.md` teaches a Claude Code session how LCARS is wired (Ops, plugin, logs) and how to re-author Stream Deck pages with streamdeck-mcp without overwriting your own pages.
+The skill at `packages/skill/lcars/SKILL.md` teaches a Claude Code session how LCARS is wired (Ops, plugin, logs) and how to change the deck layout from `~/.config/ops/decks.json` without touching your own pages.
 
 ## From this repo
 
@@ -35,5 +35,5 @@ The skill should load and start at its Step 1 (locate the install). It also acti
 ## What the skill needs on the machine
 
 - The repo (default `~/projects/lcars`) for `CLAUDE.md`, `docs/HANDOFF.md` and the plugin sources.
-- `uv` and a clone of [streamdeck-mcp](https://github.com/verygoodplugins/streamdeck-mcp) for page authoring; the skill explains the model-id patch original XL decks need.
+- Node 20 or later for `make deck`, which applies the layout file.
 - Ops reachable on `http://127.0.0.1:7677` to read the live session list.

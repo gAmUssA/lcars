@@ -230,7 +230,23 @@ Page "LCARS travel": six Inbox Keys in wall layout, four Session Keys, Attach ke
 
 ### Deck layout
 
-The Plus page "LCARS" (8 Inbox Keys, slots 1–8, plus the four dials) was written with [streamdeck-mcp](https://github.com/verygoodplugins/streamdeck-mcp)'s profile manager, which edits Elgato's `ProfilesV3` files directly and must quit and relaunch the Stream Deck app around the write. The XL and MK.2 pages were written the same way; the `lcars` skill carries the recipe.
+The LCARS keys on every deck live in `~/.config/ops/decks.json`:
+
+```bash
+make deck-export   # write the file from the pages as they are now (once)
+make deck-diff     # list what the file would change
+make deck          # back up the pages, quit Stream Deck, write them, relaunch
+```
+
+A page lists its keys by column and row:
+
+```json
+{ "name": "LCARS", "model": "20GBD9901", "profile": "…", "page": "…",
+  "keys": { "0,0": { "action": "inbox", "settings": { "slotIndex": "0", "display": "title" } } },
+  "dials": { "0,0": { "action": "dial.scroll" } } }
+```
+
+Only pages whose name starts with `LCARS` are touched. An LCARS key missing from the file is removed, and keys of other plugins stay where they are. `make deck` leaves Stream Deck running when nothing differs; otherwise the decks go dark for about ten seconds and the old pages are kept in `~/.local/state/ops/deck-backups`. For a new deck, add an empty page named LCARS in the Stream Deck app, then run `node scripts/deck-layout.mjs export --force`. Design: [docs/adr/0006-deck-layout-file.md](docs/adr/0006-deck-layout-file.md).
 
 ## License
 
