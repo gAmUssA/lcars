@@ -15,6 +15,7 @@ Stream Deck console for coding agents. Read `docs/HANDOFF.md` before changing ar
 - Ops: Rust, built on kcosr's `herdr-compat` crate pinned by git revision (baseline Herdr 0.9.3; verified against 0.9.4 and 0.9.0, protocol 22). Cargo workspace in `packages/ops`.
 - Plugin: Node 20+/TypeScript, `@elgato/streamdeck` v3, fork of timvdhoorn/stream-deck-herdr-plugin. Thin: paint keys, forward presses to Ops over HTTP + WebSocket with the token from `~/.local/state/ops/token`.
 - Skill: `packages/skill/lcars`, symlinked into `~/.claude/skills` by `make install-skill`.
+- Deck layouts: `~/.config/ops/decks.json`, applied by `scripts/deck-layout.mjs` (ADR 0006). It writes only LCARS keys on pages named LCARS.
 - Agent sources: Herdr (every machine runs it) and Rex (`source = "rex"`, ADR 0004; another machine's Rex server by `server`, ADR 0005). No other agent discovery path.
 
 ## Herdr rules

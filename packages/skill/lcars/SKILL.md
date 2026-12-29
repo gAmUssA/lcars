@@ -22,9 +22,12 @@ Process steps in order. Do not skip ahead.
 
 ## Step 3 — Re-author a deck page
 
-- Pages are written with streamdeck-mcp's `ProfileManager` (`write_page`), which quits and relaunches the Stream Deck app. Warn the user that the decks go dark for about ten seconds.
-- Never overwrite the user's own pages: create a new page (`create_new=True`) or write only to a page LCARS created.
-- Button fields: `key` or `position "col,row"`, `controller` (`keypad` or `encoder`), `plugin_uuid "io.gamov.lcars"`, `action_uuid` one of `io.gamov.lcars.inbox`, `.workspace`, `.session`, `.dial.scroll`, `.dial.machine`, `.dial.effort`, `.dial.pane`, `.attach`, `.stop-all`, `.dictate`, `.mute-bell`, and `settings` (Inbox Key: `slotIndex`, `display`, `layout` paged or wall; Workspace Key and Session Key: `slotIndex`; Attach: `target`, `mode`). `.dial.machine` is the Session Dial; its id predates the rename.
-- Original Stream Deck XL models report `20GAT9901` and the 15-key MK.2 `20GAA9902`, which the tool's layout table lacks: set `MODEL_LAYOUTS["20GAT9901"] = {KEYPAD: (8, 4)}` and `MODEL_LAYOUTS["20GAA9902"] = {KEYPAD: (5, 3)}` before writing.
-- Marketplace plugins (usage rings) ship encrypted manifests: write their keys as raw `action` dicts with the UUIDs read from the plugin's bundled `bin/plugin.js`.
-- Verify with a screenshot of the Stream Deck app window (`screencapture -x`, crop to the window bounds from System Events). Finish here.
+- The LCARS keys are in `~/.config/ops/decks.json` (README, Deck layout; ADR 0006). Without that file, run `make deck-export` first.
+- Run `make deck-diff` before editing. If it lists changes, the pages were edited in the app: ask the user which side wins before going on.
+- Edit the cells: `"col,row": { "action": …, "settings": … }`. Actions: `inbox`, `workspace`, `session`, `attach`, `stop-all`, `dictate`, `mute-bell` under `keys`; `dial.scroll`, `dial.machine`, `dial.effort`, `dial.pane` under `dials`. `dial.machine` is the Session Dial; its id predates the rename.
+- Settings: Inbox Key `slotIndex`, `display`, `layout` (`paged` or `wall`); Workspace Key and Session Key `slotIndex`; Attach `target`, `mode`. Slot numbers are strings and start at `"0"`.
+- Run `make deck-diff` again and check that it lists only the intended changes.
+- Warn the user that the decks go dark for about ten seconds, then run `make deck`.
+- Only pages named LCARS are written. Never rename one of the user's own pages to get around that; ask them to add an empty page named LCARS.
+- Keys of other plugins (usage rings) are not in the file. Place those in the Stream Deck app.
+- Verify that `make deck-diff` says the decks match, and that each deck started: `grep -E "Device connected|FAILED" ~/Library/Logs/ElgatoStreamDeck/StreamDeck.log`. A deck that failed keeps its last picture but ignores presses until it is replugged. Finish here.
