@@ -21,7 +21,7 @@ ADR 0001 says Ops "normalises and relays only; it never re-implements Herdr CLI 
 ## Consequences
 
 - One banner per event on the deck host, for every host. Machines without Ops keep herdr-notify as before.
-- The deck bell still sounds alongside a banner with sound; picking one owner is `lcars-6jh4`.
+- One sound per event: while banners are on with `sound = true`, the fleet view carries `banner_sound: true` and the deck bell skips `blocked` and `done`. The bell still rings for a turn that ends `idle`, which raises no banner. `sound = false` hands every sound back to the bell. The Mute Bell key mutes only the bell.
 - Reveal reads other processes' argv and an allowlist of environment variables (`KERN_PROCARGS2`). Everything outside the allowlist is discarded unread.
 - Only sockets listed in `ops.toml` get banners. A named Herdr session (`~/.config/herdr/sessions/<name>/herdr.sock`) needs its own `[[hosts]]` entry, or its agents go silent once herdr-notify defers.
 - The process-introspection and `open` calls are macOS-only; the pure parts (ps parsing, procargs decoding, Herdr session resolution, banner text) are unit-tested.

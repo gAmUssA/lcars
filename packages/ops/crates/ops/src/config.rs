@@ -51,6 +51,13 @@ pub struct BannersConfig {
     pub sound: bool,
 }
 
+impl BannersConfig {
+    /// Banners carry the sound for the events they cover.
+    pub fn rings(&self) -> bool {
+        self.enabled && self.sound
+    }
+}
+
 impl Default for BannersConfig {
     fn default() -> Self {
         BannersConfig {
@@ -458,6 +465,7 @@ mod tests {
         assert_eq!(config.banners, BannersConfig::default());
         assert!(!config.banners.enabled);
         assert!(config.banners.sound);
+        assert!(!config.banners.rings());
     }
 
     #[test]
@@ -468,6 +476,9 @@ mod tests {
         .unwrap();
         assert!(config.banners.enabled);
         assert!(!config.banners.sound);
+        assert!(!config.banners.rings());
+        let ringing = parse(&format!("[banners]\nenabled = true\n{LOCAL}")).unwrap();
+        assert!(ringing.banners.rings());
         assert_eq!(config.banners.alerter.as_deref(), Some("/x/alerter"));
         assert!(parse(&format!("[banners]\nenable = true\n{LOCAL}")).is_err());
     }

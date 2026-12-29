@@ -46,6 +46,10 @@ pub struct FleetView {
     pub panes: Vec<Pane>,
     #[serde(default)]
     pub workspaces: Vec<Workspace>,
+    /// Ops's banners play a sound, so the plugin's bell stays silent for the
+    /// events they cover (`blocked` and `done`).
+    #[serde(default)]
+    pub banner_sound: bool,
 }
 
 impl FleetView {
@@ -55,7 +59,13 @@ impl FleetView {
             sessions: fleet.sessions.values().cloned().collect(),
             panes: fleet.panes_sorted().into_iter().cloned().collect(),
             workspaces: fleet.workspaces_sorted().into_iter().cloned().collect(),
+            banner_sound: false,
         }
+    }
+
+    pub fn with_banner_sound(mut self, on: bool) -> Self {
+        self.banner_sound = on;
+        self
     }
 }
 
@@ -720,6 +730,15 @@ mod tests {
         let mut raw = String::new();
         stream.read_to_string(&mut raw).await.unwrap();
         raw.to_ascii_lowercase()
+    }
+
+    #[test]
+    fn the_view_says_who_rings() {
+        let view =
+            FleetView::from_fleet(&Fleet::with_sessions([("studio", None, Source::Herdr)], 0));
+        assert!(!view.banner_sound);
+        let json = serde_json::to_value(view.with_banner_sound(true)).unwrap();
+        assert_eq!(json["banner_sound"], true);
     }
 
     #[tokio::test]
